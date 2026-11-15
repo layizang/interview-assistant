@@ -85,7 +85,7 @@ JWT payload：`{ "uid": "123", "exp": 1700000000 }`，有效期 7 天。
 | nickname | 可为空，默认取 username |
 
 ```json
-{ "code": 200, "message": "ok", "data": { "id": "1" } }
+{ "code": 200, "message": "ok", "data": "1" }
 ```
 
 错误：400（格式不符）、409（用户名已存在）

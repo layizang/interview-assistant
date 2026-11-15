@@ -3,8 +3,10 @@ package com.interview.config;
 import com.interview.auth.JwtInterceptor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.PathMatchConfigurer;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 @Configuration
@@ -13,12 +15,22 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
     private final JwtInterceptor jwtInterceptor;
 
+    /**
+     * 给所有 @RestController 统一加 /api/v1 前缀。
+     * Controller 里只写业务路径，例如 @RequestMapping("/auth")，实际访问 /api/v1/auth/register。
+     */
+    @Override
+    public void configurePathMatch(PathMatchConfigurer configurer) {
+        configurer.addPathPrefix("/api/v1", c -> c.isAnnotationPresent(RestController.class));
+    }
+
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(jwtInterceptor)
                 .addPathPatterns("/api/**")
                 .excludePathPatterns(
-                        "/api/v1/auth/**",   // 注册、登录不校验
+                        "/api/v1/auth/register",  // 注册、登录不需要 token
+                        "/api/v1/auth/login",
                         "/error"
                 );
     }

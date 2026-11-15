@@ -8,6 +8,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * 全局异常处理：把各类异常收敛成统一返回体。
@@ -44,6 +45,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public Result<Void> handleUnreadable(HttpMessageNotReadableException e) {
         return Result.fail(ErrorCode.PARAM_ERROR, "请求体格式错误");
+    }
+
+    /** 路径不存在：Spring Boot 3 对未匹配的路径抛这个，不处理会被兜底成 500 */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public Result<Void> handleNoResource(NoResourceFoundException e) {
+        return Result.fail(ErrorCode.NOT_FOUND, "接口不存在：" + e.getResourcePath());
     }
 
     @ExceptionHandler(Exception.class)

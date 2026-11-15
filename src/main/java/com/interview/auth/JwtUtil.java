@@ -15,8 +15,9 @@ import java.util.Date;
 
 /**
  * JWT 签发与校验。
- * 约定：payload 里只放 uid（不可变、够用），不放用户名/角色——
+ * 约定：payload 里放 uid（subject）和 jti（唯一标识），不放用户名/角色——
  * 用户信息会变，而 token 一旦签发就改不了。
+ * jti 是 Redis 白名单的比对依据，登录时写入，登出时删除。
  */
 @Component
 public class JwtUtil {
@@ -31,9 +32,10 @@ public class JwtUtil {
         this.expireDays = expireDays;
     }
 
-    public String generate(Long uid) {
+    public String generate(Long uid, String jti) {
         Instant now = Instant.now();
         return Jwts.builder()
+                .id(jti)
                 .subject(String.valueOf(uid))
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(Duration.ofDays(expireDays))))
@@ -42,15 +44,14 @@ public class JwtUtil {
     }
 
     /**
-     * 解析 uid。签名不对 / 已过期 / 格式非法都会抛 JwtException。
+     * 解析 payload。签名不对 / 已过期 / 格式非法都会抛 JwtException。
      */
-    public Long parseUid(String token) throws JwtException {
-        Claims claims = Jwts.parser()
+    public Claims parse(String token) throws JwtException {
+        return Jwts.parser()
                 .verifyWith(key)
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
-        return Long.valueOf(claims.getSubject());
     }
 
     public Instant expireAt() {

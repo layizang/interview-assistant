@@ -1,6 +1,7 @@
 <script setup>
 import { useRouter } from 'vue-router'
 import { auth } from '@/stores/auth'
+import { toasts } from '@/stores/toast'
 
 const router = useRouter()
 
@@ -30,4 +31,8 @@ function logout() {
   <main class="main">
     <RouterView />
   </main>
+
+  <div class="toast-layer">
+    <div v-for="t in toasts" :key="t.id" class="toast" :class="t.type">{{ t.message }}</div>
+  </div>
 </template>

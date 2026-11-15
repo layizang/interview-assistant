@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { auth } from '@/stores/auth'
+import { toast } from '@/stores/toast'
 
 const http = axios.create({
   baseURL: '/api/v1',
@@ -13,23 +14,38 @@ http.interceptors.request.use(config => {
   return config
 })
 
+/** 登录/注册由页面自己展示错误，拦截器不再重复弹 */
+function isAuthApi(url = '') {
+  return url.includes('/auth/login') || url.includes('/auth/register')
+}
+
 // 后端约定：HTTP 恒 200，业务码在 body.code
 http.interceptors.response.use(
   res => {
     const body = res.data
     if (body && body.code === 200) return body.data
+
+    const message = (body && body.message) || '请求失败'
+
     if (body && body.code === 401) {
       auth.clear()
-      window.location.href = '/login'
-      return Promise.reject(new Error(body.message || '登录已过期'))
+      toast(message)
+      // 留一点时间让提示可见，再跳登录页
+      setTimeout(() => { window.location.href = '/login' }, 800)
+      return Promise.reject(new Error(message))
     }
-    return Promise.reject(new Error((body && body.message) || '请求失败'))
+
+    if (!isAuthApi(res.config.url)) {
+      toast(message)
+    }
+    return Promise.reject(new Error(message))
   },
   err => {
-    if (err.response) {
-      return Promise.reject(new Error(`HTTP ${err.response.status}`))
-    }
-    return Promise.reject(new Error('连不上后端，确认 8080 已启动'))
+    const message = err.response
+      ? `HTTP ${err.response.status}`
+      : '连不上后端，确认 8080 已启动'
+    toast(message)
+    return Promise.reject(new Error(message))
   }
 )
 
