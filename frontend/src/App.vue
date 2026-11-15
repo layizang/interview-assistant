@@ -18,7 +18,6 @@ function logout() {
       <RouterLink to="/">首页</RouterLink>
       <RouterLink to="/questions">题库</RouterLink>
       <RouterLink to="/answers">我的作答</RouterLink>
-      <RouterLink to="/community">社区</RouterLink>
       <RouterLink to="/stats">统计</RouterLink>
     </nav>
 

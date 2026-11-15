@@ -259,7 +259,7 @@ JWT payload：`{ "uid": "123", "exp": 1700000000 }`，有效期 7 天。
 ```
 
 - `status != EVALUATED` 时 `evaluation` 为 `null`
-- 查看他人作答：403（第一阶段不做社区，只允许看自己）
+- 查看他人作答：403（只允许看自己）
 
 ### 4.6 评估结果（轮询）
 
@@ -319,107 +319,7 @@ data: {"message":"AI 服务超时"}
 
 ---
 
-## 6. 社区模块 `/posts`
-
-> 分享的是「题目 + AI 分析」，不是单纯的作答原文。
-> **默认不公开作答原文**（`shareMyAnswer` 默认 false），公开是选项不是默认。
-
-### 6.1 分享一次作答
-
-`POST /posts`
-
-```json
-{ "answerId": "5", "title": "synchronized 锁升级，我漏了这两点", "shareMyAnswer": false }
-```
-
-| 字段 | 规则 |
-|---|---|
-| answerId | 必填，只能是自己的作答 |
-| title | 可选，最长 200，默认取题目标题 |
-| shareMyAnswer | 是否公开作答原文，默认 false |
-
-```json
-{ "code": 200, "message": "ok", "data": { "id": "12", "createTime": "2026-11-14 16:00:00" } }
-```
-
-- **幂等**：同一 `answerId` 重复分享返回同一篇（刷新快照，不新建）
-- 409：作答尚未出评（没分析可分享）
-- 403：不是自己的作答
-
-### 6.2 取消分享
-
-`DELETE /posts/{id}` → 逻辑删除。之后再分享同一作答，会恢复原记录。
-
-### 6.3 社区列表
-
-`GET /posts?page=1&size=10&sort=latest|hot`
-
-```json
-{
-  "code": 200, "message": "ok",
-  "data": {
-    "list": [{
-      "id": "12",
-      "title": "synchronized 锁升级，我漏了这两点",
-      "excerpt": "四维度里深度只有 2 分，主要卡在……",
-      "authorId": "1", "authorName": "张三",
-      "questionId": "10", "questionTitle": "synchronized 锁升级过程",
-      "likeCount": 8, "commentCount": 3, "liked": false,
-      "mine": false,
-      "createTime": "2026-11-14 16:00:00"
-    }],
-    "total": 1, "page": 1, "size": 10
-  }
-}
-```
-
-`sort=hot` 按 `like_count + comment_count` 倒序。
-
-### 6.4 帖子详情
-
-`GET /posts/{id}`
-
-在列表字段基础上多返回快照内容：
-
-```json
-{
-  "questionContent": "题干…",
-  "myAnswer": null,
-  "aiAnswer": "AI 参考答案…",
-  "dimensions": [ { "key": "depth", "name": "深度", "level": 2, "comment": "…" } ],
-  "gaps": ["未提及偏向锁已废弃"],
-  "nextAction": "先说时间线再补原因",
-  "promptVersion": "v1"
-}
-```
-
-`myAnswer` 未公开时为 `null`；`mine=true` 时永远返回自己的原文。
-
-### 6.5 评论列表
-
-`GET /posts/{id}/comments?page=1&size=20`
-
-```json
-{ "id": "3", "postId": "12", "userId": "2", "userName": "李四",
-  "content": "这个总结挺到位", "mine": false, "createTime": "…" }
-```
-
-### 6.6 发表评论
-
-`POST /posts/{id}/comments` → `{ "content": "…" }`，1~500 字，评论数 +1。
-
-### 6.7 删除评论
-
-`DELETE /comments/{id}`，仅作者本人或帖子作者可删，403 否则。
-
-### 6.8 点赞 / 取消点赞
-
-`POST /posts/{id}/like`、`DELETE /posts/{id}/like`，均幂等。
-返回 `{ "liked": true, "likeCount": 9 }`。
-
----
-
-## 7. 统计模块 `/stats`
+## 6. 统计模块 `/stats`
 
 `GET /stats/me?days=30`
 
@@ -438,7 +338,7 @@ data: {"message":"AI 服务超时"}
 
 ---
 
-## 8. 错误码细节
+## 7. 错误码细节
 
 | code | 典型场景 |
 |---|---|
@@ -452,7 +352,7 @@ data: {"message":"AI 服务超时"}
 
 ---
 
-## 9. 实现顺序建议
+## 8. 实现顺序建议
 
 1. 全局：统一返回体、异常处理器、JWT 拦截器、`Long→String` 序列化
 2. 认证（register / login / me）
@@ -461,4 +361,3 @@ data: {"message":"AI 服务超时"}
 5. 收藏（先落 MySQL，W5 再上 Redis）
 6. AI 评估（W7，含 SSE）
 7. 统计（W6）
-8. 社区（W7 之后：先分享 + 列表 + 详情，再评论与点赞）

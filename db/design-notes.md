@@ -11,8 +11,6 @@
 | 5 | `answer_evaluation` | AI 评估结果（四维度） | W7 |
 | 6 | `llm_call_log` | LLM 调用记录（功能表） | W7 |
 | 7 | `user_action` | 收藏/点赞 | W5 |
-| 8 | `post` | 分享帖（题目+AI分析的快照） | W7 后 |
-| 9 | `comment` | 评论（一层） | W7 后 |
 
 W6 再加 `interview_session` / `review_record`（模拟面试场次、复习记录）。
 

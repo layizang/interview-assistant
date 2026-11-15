@@ -7,8 +7,6 @@ const routes = [
   { path: '/questions', name: 'questions', component: () => import('@/views/QuestionsView.vue') },
   { path: '/questions/:id', name: 'question', component: () => import('@/views/QuestionDetailView.vue') },
   { path: '/answers', name: 'answers', component: () => import('@/views/MyAnswersView.vue') },
-  { path: '/community', name: 'community', component: () => import('@/views/CommunityView.vue') },
-  { path: '/community/:id', name: 'post', component: () => import('@/views/PostDetailView.vue') },
   { path: '/answers/:id', name: 'answer', component: () => import('@/views/AnswerDetailView.vue') },
   { path: '/stats', name: 'stats', component: () => import('@/views/StatsView.vue') },
   { path: '/:pathMatch(.*)*', redirect: '/questions' }

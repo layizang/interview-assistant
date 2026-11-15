@@ -155,7 +155,7 @@ DROP TABLE IF EXISTS `user_action`;
 CREATE TABLE `user_action` (
     id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     user_id     BIGINT UNSIGNED NOT NULL,
-    target_type TINYINT         NOT NULL COMMENT '1题目 2作答 3分享帖',
+    target_type TINYINT         NOT NULL COMMENT '1题目 2作答',
     target_id   BIGINT UNSIGNED NOT NULL,
     action_type TINYINT         NOT NULL COMMENT '1收藏 2点赞',
     create_time DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -163,50 +163,6 @@ CREATE TABLE `user_action` (
     UNIQUE KEY uk_user_target_action (user_id, target_type, target_id, action_type),
     KEY idx_target (target_type, target_id, action_type)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='用户行为';
-
--- ------------------------------------------------------------
--- 9. 分享帖（把一次作答的「题目 + AI 分析」发布到社区）
---    注意：不存在"删除再重建"，取消分享 = deleted 置 1，重新分享 = 恢复原记录。
---    所以 uk_answer 可以直接加在 answer_id 上，天然幂等。
--- ------------------------------------------------------------
-DROP TABLE IF EXISTS `post`;
-CREATE TABLE `post` (
-    id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    user_id         BIGINT UNSIGNED NOT NULL                COMMENT '发布者',
-    answer_id       BIGINT UNSIGNED NOT NULL                COMMENT '来源作答（一份作答只能发一篇）',
-    question_id     BIGINT UNSIGNED NOT NULL                COMMENT '冗余，便于按题目聚合',
-    title           VARCHAR(200)    NOT NULL                COMMENT '默认取题目标题，可改',
-    excerpt         VARCHAR(300)    NOT NULL DEFAULT ''     COMMENT '列表页摘要，发布时截取',
-    content_snapshot JSON           NOT NULL                COMMENT '发布时快照：题干/AI答案/四维度/gaps/nextAction/(可选)我的作答',
-    share_my_answer TINYINT         NOT NULL DEFAULT 0      COMMENT '是否公开了你的作答原文',
-    like_count      INT             NOT NULL DEFAULT 0      COMMENT '冗余计数',
-    comment_count   INT             NOT NULL DEFAULT 0      COMMENT '冗余计数',
-    status          TINYINT         NOT NULL DEFAULT 1      COMMENT '1正常 0下架',
-    deleted         TINYINT         NOT NULL DEFAULT 0      COMMENT '1=已取消分享',
-    create_time     DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    update_time     DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-    PRIMARY KEY (id),
-    UNIQUE KEY uk_answer (answer_id)                        COMMENT '一份作答只对应一篇帖子，重复分享=恢复',
-    KEY idx_user_time (user_id, create_time),
-    KEY idx_create_time (create_time)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='分享帖';
-
--- ------------------------------------------------------------
--- 10. 评论（只做一层，不做楼中楼）
--- ------------------------------------------------------------
-DROP TABLE IF EXISTS `comment`;
-CREATE TABLE `comment` (
-    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    post_id     BIGINT UNSIGNED NOT NULL,
-    user_id     BIGINT UNSIGNED NOT NULL,
-    content     VARCHAR(500)    NOT NULL,
-    status      TINYINT         NOT NULL DEFAULT 1 COMMENT '1正常 0折叠',
-    deleted     TINYINT         NOT NULL DEFAULT 0,
-    create_time DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    PRIMARY KEY (id),
-    KEY idx_post_time (post_id, create_time),
-    KEY idx_user_time (user_id, create_time)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='评论';
 
 -- ------------------------------------------------------------
 -- 可选（W4 讲全文检索时再打开，需要 ngram 分词器）

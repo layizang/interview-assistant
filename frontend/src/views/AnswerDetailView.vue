@@ -1,7 +1,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { getAnswer, getEvaluation, reEvaluate, sharePost, streamEvaluation } from '@/api'
+import { getAnswer, getEvaluation, reEvaluate, streamEvaluation } from '@/api'
 import StatusTag from '@/components/StatusTag.vue'
 
 const route = useRoute()
@@ -14,31 +14,6 @@ const loading = ref(true)
 const error = ref('')
 
 const DIM_NAME = { tech: '技术点覆盖', logic: '逻辑顺序', depth: '深度', expression: '表达' }
-
-const showShare = ref(false)
-const shareTitle = ref('')
-const shareMyAnswer = ref(false)
-const shareDone = ref(false)
-
-function openShare() {
-  shareTitle.value = answer.value?.questionTitle || '这题的分析'
-  shareMyAnswer.value = false
-  showShare.value = true
-}
-
-async function doShare() {
-  try {
-    await sharePost({
-      answerId: route.params.id,
-      title: shareTitle.value.trim(),
-      shareMyAnswer: shareMyAnswer.value
-    })
-    showShare.value = false
-    shareDone.value = true
-  } catch (e) {
-    error.value = e.message
-  }
-}
 
 let stopStream = null
 let pollTimer = null
@@ -123,9 +98,6 @@ onBeforeUnmount(() => {
         <div class="row">
           <h2 class="question-title">{{ answer.questionTitle || '作答详情' }}</h2>
           <StatusTag :status="answer.status" />
-          <button v-if="evaluation" class="btn" @click="openShare">
-            {{ shareDone ? '已分享' : '分享到社区' }}
-          </button>
         </div>
         <div class="content-block">{{ answer.content }}</div>
         <div class="muted small">提交于 {{ answer.submitTime || '-' }}</div>
@@ -175,25 +147,6 @@ onBeforeUnmount(() => {
           <div class="content-block">{{ evaluation.aiAnswer }}</div>
         </div>
       </template>
-
-      <!-- 分享到社区 -->
-      <div v-if="showShare" class="modal-mask" @click.self="showShare = false">
-        <form class="card modal" @submit.prevent="doShare">
-          <h3>分享到社区</h3>
-          <label>标题<input v-model="shareTitle" maxlength="200" required></label>
-          <p class="muted small">
-            默认只分享题目、四维分析、缺失点和 AI 参考答案。
-          </p>
-          <label class="inline-check" style="flex-direction: row">
-            <input v-model="shareMyAnswer" type="checkbox">
-            同时公开我的作答原文（别人会看到你写了什么）
-          </label>
-          <div class="modal-actions">
-            <button type="button" class="btn" @click="showShare = false">取消</button>
-            <button type="submit" class="btn primary">发布</button>
-          </div>
-        </form>
-      </div>
     </template>
   </div>
 </template>

@@ -61,17 +61,6 @@ export const unfavorite = id => http.delete(`/questions/${id}/favorite`)
 export const like = id => http.post(`/questions/${id}/like`)
 export const unlike = id => http.delete(`/questions/${id}/like`)
 
-/* ---------------- 社区 ---------------- */
-export const sharePost = data => http.post('/posts', data)
-export const removePost = id => http.delete(`/posts/${id}`)
-export const listPosts = params => http.get('/posts', { params })
-export const getPost = id => http.get(`/posts/${id}`)
-export const listComments = (id, params) => http.get(`/posts/${id}/comments`, { params })
-export const addComment = (id, data) => http.post(`/posts/${id}/comments`, data)
-export const removeComment = id => http.delete(`/comments/${id}`)
-export const likePost = id => http.post(`/posts/${id}/like`)
-export const unlikePost = id => http.delete(`/posts/${id}/like`)
-
 /* ---------------- 统计 ---------------- */
 export const getStats = params => http.get('/stats/me', { params })
 
