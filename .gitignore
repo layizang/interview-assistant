@@ -1,0 +1,17 @@
+# 构建产物
+target/
+frontend/dist/
+frontend/node_modules/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# 被替换掉的原生前端版本，仅本地保留
+frontend-static/
+
+# 本地配置与密钥
+*.local
+.env
+application-local.yml
