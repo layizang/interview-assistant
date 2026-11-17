@@ -10,7 +10,7 @@
 | 4 | `answer` | 用户作答，带盲评锁状态机 | W3 |
 | 5 | `answer_evaluation` | AI 评估结果（四维度） | W7 |
 | 6 | `llm_call_log` | LLM 调用记录（功能表） | W7 |
-| 7 | `user_action` | 收藏/点赞 | W5 |
+| 7 | `user_action` | 收藏 | W5 |
 
 W6 再加 `interview_session` / `review_record`（模拟面试场次、复习记录）。
 
@@ -99,3 +99,25 @@ DATETIME 无时区语义、范围到 9999 年。毫秒精度对 `create_time` �
 - 分库分表、读写分离：单表数据量远没到
 - 向量字段：寒假做 RAG 时再定方案（本地向量库 or MySQL 存 blob）
 - 全文检索：W4 讲搜索时再开 FULLTEXT + ngram（中文必须 ngram 分词器）
+
+## 2026-11-17 调整
+
+### 1. 删 `question.reference_answer`
+
+预置参考答案面向所有用户、不个性化，"任何答案都有失偏颇"；由 AI 针对**本次作答**现场生成更有价值。
+因此也不再做"题目无参考答案先占位、后续回填"的冷启动兜底。
+
+代价：评估没有标准答案作参照，分数稳定性更依赖 prompt 和模型能力。
+第一阶段拿不到用户画像（画像依赖统计 + 寒假 RAG），生成的是"针对本题 + 本次作答"的回答，不是"针对这个人"。
+
+### 2. `answer_evaluation.ai_answer` 迁到 `answer.ai_answer`
+
+- `answer` = 一次作答的内容：用户原文 + AI 针对本次作答的回答
+- `answer_evaluation` = 一次作答的评分：四维分数、gaps、改进动作、raw_result
+- `ai_answer` 允许 NULL，评估成功后与 `status=2` 一起回填
+- 同一题允许多次作答（不同 `answer_id`），`ai_answer` 天然是作答级；不存在两处存同一内容漂移的问题
+
+### 3. 删点赞
+
+个人部署场景下点赞无意义（没有别人给你点）。`user_action` 只保留收藏，`action_type = 1`。
+`target_type = 2`（收藏作答）目前同样没有接口使用，字段保留但不再写入。

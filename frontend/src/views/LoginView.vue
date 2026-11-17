@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { login, register, getMe } from '@/api'
 import { auth } from '@/stores/auth'
+import { toast } from '@/stores/toast'
 
 const router = useRouter()
 const route = useRoute()
@@ -25,7 +26,9 @@ async function submit() {
   try {
     if (mode.value === 'register') {
       await register({ username: username.value.trim(), password: password.value, nickname: nickname.value.trim() })
+      toast('注册成功，请登录', 'success')
       mode.value = 'login'
+      password.value = ''
       return
     }
     const data = await login({ username: username.value.trim(), password: password.value })

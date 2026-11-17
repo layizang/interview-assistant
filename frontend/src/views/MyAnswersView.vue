@@ -1,43 +1,52 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { myAnswers } from '@/api'
-import StatusTag from '@/components/StatusTag.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import StateBlock from '@/components/StateBlock.vue'
+import AnswerCard from '@/components/AnswerCard.vue'
+import PaginationBar from '@/components/PaginationBar.vue'
 
 const list = ref([])
+const total = ref(0)
+const page = ref(1)
+const size = 10
 const loading = ref(true)
 const error = ref('')
 
-onMounted(async () => {
+async function load() {
+  loading.value = true
+  error.value = ''
   try {
-    const res = await myAnswers({ page: 1, size: 30 })
+    const res = await myAnswers({ page: page.value, size })
     list.value = res.list || []
+    total.value = res.total || 0
   } catch (e) {
     error.value = e.message
   } finally {
     loading.value = false
   }
-})
+}
+
+function changePage(p) {
+  page.value = p
+  load()
+}
+
+onMounted(load)
 </script>
 
 <template>
   <div>
-    <h2>我的作答</h2>
+    <PageHeader title="我的作答" subtitle="按提交时间倒序，点进去看评估结果" />
 
-    <div v-if="loading" class="loading">加载中…</div>
-    <p v-else-if="error" class="card error-box">{{ error }}</p>
-    <div v-else-if="!list.length" class="card empty">还没有作答记录</div>
-
-    <div v-for="a in list" :key="a.id" class="card">
-      <div class="row">
-        <RouterLink class="title" :to="`/answers/${a.id}`">{{ a.questionTitle || ('作答 ' + a.id) }}</RouterLink>
-        <StatusTag :status="a.status" />
-      </div>
-      <div class="row sub muted">
-        <span>{{ a.wordCount }} 字</span>
-        <span>{{ a.submitTime || '' }}</span>
-        <span v-if="a.avgScore != null">均分 {{ Number(a.avgScore).toFixed(2) }}</span>
-        <span v-if="a.depthLevel != null">深度 {{ a.depthLevel }}</span>
-      </div>
-    </div>
+    <StateBlock
+      :loading="loading"
+      :error="error"
+      :empty="!list.length"
+      empty-text="还没有作答记录，去题库挑一道"
+    >
+      <AnswerCard v-for="a in list" :key="a.id" :answer="a" />
+      <PaginationBar :page="page" :size="size" :total="total" @change="changePage" />
+    </StateBlock>
   </div>
 </template>

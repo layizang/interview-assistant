@@ -1,15 +1,15 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { getStats, myAnswers } from '@/api'
+import { dimName } from '@/constants/dimensions'
 import { auth } from '@/stores/auth'
-import StatusTag from '@/components/StatusTag.vue'
+import StatCard from '@/components/StatCard.vue'
+import AnswerCard from '@/components/AnswerCard.vue'
 
 const stats = ref(null)
 const recent = ref([])
 const loading = ref(true)
 const error = ref('')
-
-const DIM_NAME = { tech: '技术点覆盖', logic: '逻辑顺序', depth: '深度', expression: '表达' }
 
 const greeting = computed(() => {
   const h = new Date().getHours()
@@ -21,7 +21,7 @@ const greeting = computed(() => {
 
 const weakest = computed(() => {
   const d = stats.value?.weakestDimension
-  return d ? (DIM_NAME[d] || d) : null
+  return d ? dimName(d) : null
 })
 
 const todayCount = computed(() => {
@@ -59,28 +59,27 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div v-if="loading" class="loading">加载中…</div>
+    <div v-if="loading" class="state-block">加载中…</div>
 
     <template v-else>
       <div class="cards-row">
-        <div class="card stat"><b>{{ stats?.answerCount ?? '-' }}</b><span>累计作答</span></div>
-        <div class="card stat"><b>{{ stats?.evaluatedCount ?? '-' }}</b><span>已评估</span></div>
-        <div class="card stat"><b>{{ stats?.streakDays ?? '-' }}</b><span>连续天数</span></div>
-        <div class="card stat"><b>{{ weakest || '-' }}</b><span>最弱维度</span></div>
+        <StatCard label="累计作答" :value="stats?.answerCount ?? '-'" />
+        <StatCard label="已评估" :value="stats?.evaluatedCount ?? '-'" />
+        <StatCard label="连续天数" :value="stats?.streakDays ?? '-'" />
+        <StatCard label="最弱维度" :value="weakest || '-'" />
       </div>
 
       <p v-if="error" class="card error-box">{{ error }}</p>
 
       <div class="grid-2">
         <div class="card">
-          <div class="row">
-            <h3 style="flex:1">最近作答</h3>
+          <div class="card-head">
+            <h3 class="grow">最近作答</h3>
             <RouterLink class="muted small" to="/answers">全部 →</RouterLink>
           </div>
-          <div v-if="!recent.length" class="empty">还没有作答记录</div>
-          <div v-for="a in recent" :key="a.id" class="row history-row">
-            <RouterLink class="title" :to="`/answers/${a.id}`">{{ a.questionTitle || ('作答 ' + a.id) }}</RouterLink>
-            <StatusTag :status="a.status" />
+          <div v-if="!recent.length" class="state-block">还没有作答记录</div>
+          <div v-else class="list">
+            <AnswerCard v-for="a in recent" :key="a.id" :answer="a" plain :show-meta="false" />
           </div>
         </div>
 

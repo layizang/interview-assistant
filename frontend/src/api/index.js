@@ -74,8 +74,6 @@ export const reEvaluate = id => http.post(`/answers/${id}/evaluate`)
 /* ---------------- 收藏 ---------------- */
 export const favorite = id => http.post(`/questions/${id}/favorite`)
 export const unfavorite = id => http.delete(`/questions/${id}/favorite`)
-export const like = id => http.post(`/questions/${id}/like`)
-export const unlike = id => http.delete(`/questions/${id}/like`)
 
 /* ---------------- 统计 ---------------- */
 export const getStats = params => http.get('/stats/me', { params })

@@ -15,3 +15,6 @@ frontend-static/
 *.local
 .env
 application-local.yml
+
+# 运行日志
+logs/

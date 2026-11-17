@@ -1,7 +1,16 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { listQuestions, createQuestion, favorite, unfavorite } from '@/api'
-import StatusTag from '@/components/StatusTag.vue'
+import {
+  listQuestions, getQuestion, createQuestion, updateQuestion, deleteQuestion, favorite, unfavorite
+} from '@/api'
+import { toast } from '@/stores/toast'
+import PageHeader from '@/components/PageHeader.vue'
+import QuestionFilters from '@/components/QuestionFilters.vue'
+import QuestionCard from '@/components/QuestionCard.vue'
+import QuestionFormDialog from '@/components/QuestionFormDialog.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import PaginationBar from '@/components/PaginationBar.vue'
+import StateBlock from '@/components/StateBlock.vue'
 
 const filters = reactive({ keyword: '', category: '', difficulty: '', favorited: false })
 const page = ref(1)
@@ -10,10 +19,13 @@ const data = reactive({ list: [], total: 0 })
 const loading = ref(false)
 const error = ref('')
 
-const showAdd = ref(false)
-const form = reactive({ title: '', content: '', category: 'Java', difficulty: 2, tagNames: '', source: '' })
+const showForm = ref(false)
+const editingId = ref(null)
+const editingInitial = ref(null)
+const saving = ref(false)
 
-const CATEGORIES = ['Java', 'MySQL', 'Redis', '算法', '项目']
+const removeTarget = ref(null)
+const removing = ref(false)
 
 async function load() {
   loading.value = true
@@ -41,8 +53,8 @@ function search() {
   load()
 }
 
-function turn(delta) {
-  page.value += delta
+function changePage(p) {
+  page.value = p
   load()
 }
 
@@ -51,23 +63,74 @@ async function toggleFav(q) {
     if (q.favorited) await unfavorite(q.id)
     else await favorite(q.id)
     q.favorited = !q.favorited
+  } catch {
+    // 错误提示由 axios 拦截器统一弹出
+  }
+}
+
+function openAdd() {
+  editingId.value = null
+  editingInitial.value = null
+  showForm.value = true
+}
+
+async function openEdit(q) {
+  try {
+    const detail = await getQuestion(q.id)
+    editingId.value = q.id
+    editingInitial.value = {
+      title: detail.title || '',
+      content: detail.content || '',
+      category: detail.category || 'Java',
+      difficulty: detail.difficulty || 2,
+      source: detail.source || '',
+      tagNames: (detail.tags || []).map(t => t.name).join(',')
+    }
+    showForm.value = true
   } catch (e) {
     error.value = e.message
   }
 }
 
-async function saveQuestion() {
+async function submitForm(payload) {
+  saving.value = true
   try {
-    await createQuestion({
-      ...form,
-      difficulty: Number(form.difficulty),
-      tagNames: form.tagNames.split(',').map(s => s.trim()).filter(Boolean)
-    })
-    showAdd.value = false
-    Object.assign(form, { title: '', content: '', category: 'Java', difficulty: 2, tagNames: '', source: '' })
-    search()
+    if (editingId.value) {
+      await updateQuestion(editingId.value, payload)
+      toast('题目已更新', 'success')
+      showForm.value = false
+      load()
+    } else {
+      await createQuestion(payload)
+      toast('题目已新增', 'success')
+      showForm.value = false
+      search()
+    }
   } catch (e) {
     error.value = e.message
+  } finally {
+    saving.value = false
+  }
+}
+
+function askRemove(q) {
+  removeTarget.value = q
+}
+
+async function confirmRemove() {
+  if (!removeTarget.value) return
+  removing.value = true
+  try {
+    await deleteQuestion(removeTarget.value.id)
+    toast('题目已删除', 'success')
+    removeTarget.value = null
+    // 删掉当前页最后一条时回退一页
+    if (data.list.length === 1 && page.value > 1) page.value -= 1
+    load()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    removing.value = false
   }
 }
 
@@ -76,78 +139,46 @@ onMounted(load)
 
 <template>
   <div>
-    <div class="toolbar">
-      <input v-model="filters.keyword" placeholder="搜索标题/正文" @keyup.enter="search">
-      <select v-model="filters.category" @change="search">
-        <option value="">全部分类</option>
-        <option v-for="c in CATEGORIES" :key="c" :value="c">{{ c }}</option>
-      </select>
-      <select v-model="filters.difficulty" @change="search">
-        <option value="">全部难度</option>
-        <option value="1">简单</option>
-        <option value="2">中等</option>
-        <option value="3">困难</option>
-      </select>
-      <label class="inline-check">
-        <input v-model="filters.favorited" type="checkbox" @change="search"> 只看收藏
-      </label>
-      <button class="btn" @click="search">筛选</button>
-      <button class="btn primary" @click="showAdd = true">新增题目</button>
-    </div>
+    <PageHeader title="题库" subtitle="按分类、难度、标签筛选；答完再对照 AI 评估">
+      <button class="btn primary" @click="openAdd">新增题目</button>
+    </PageHeader>
 
-    <p v-if="error" class="card error-box">{{ error }}</p>
-    <div v-if="loading" class="loading">加载中…</div>
-    <div v-else-if="!data.list.length" class="card empty">还没有题目，点「新增题目」开始</div>
+    <QuestionFilters :filters="filters" @search="search" />
 
-    <div v-for="q in data.list" :key="q.id" class="card">
-      <div class="row">
-        <RouterLink class="title" :to="`/questions/${q.id}`">{{ q.title }}</RouterLink>
-        <span class="tag">{{ q.category || '未分类' }}</span>
-        <span class="tag">难度 {{ q.difficulty }}</span>
-        <StatusTag :status="q.myAnswerStatus" />
-      </div>
-      <div class="row sub">
-        <span class="muted">作答 {{ q.answerCount }}</span>
-        <span class="chips">
-          <span v-for="t in q.tags" :key="t.id" class="chip">{{ t.name }}</span>
-        </span>
-        <button class="btn-mini" @click="toggleFav(q)">
-          {{ q.favorited ? '★ 已收藏' : '☆ 收藏' }}
-        </button>
-      </div>
-    </div>
+    <StateBlock
+      :loading="loading"
+      :error="error"
+      :empty="!data.list.length"
+      empty-text="还没有题目，点「新增题目」开始"
+    >
+      <QuestionCard
+        v-for="q in data.list"
+        :key="q.id"
+        :question="q"
+        @favorite="toggleFav"
+        @edit="openEdit"
+        @remove="askRemove"
+      />
+      <PaginationBar :page="page" :size="size" :total="data.total" @change="changePage" />
+    </StateBlock>
 
-    <div class="pager">
-      <button class="btn" :disabled="page <= 1" @click="turn(-1)">上一页</button>
-      <span class="muted">{{ page }} / {{ Math.max(1, Math.ceil(data.total / size)) }}（共 {{ data.total }} 条）</span>
-      <button class="btn" :disabled="page >= Math.max(1, Math.ceil(data.total / size))" @click="turn(1)">下一页</button>
-    </div>
+    <QuestionFormDialog
+      :open="showForm"
+      :initial="editingInitial"
+      :saving="saving"
+      @close="showForm = false"
+      @submit="submitForm"
+    />
 
-    <!-- 新增题目弹窗 -->
-    <div v-if="showAdd" class="modal-mask" @click.self="showAdd = false">
-      <form class="card modal" @submit.prevent="saveQuestion">
-        <h3>新增题目</h3>
-        <label>标题<input v-model="form.title" required maxlength="200"></label>
-        <label>题目内容<textarea v-model="form.content" rows="5" required></textarea></label>
-        <label>分类
-          <select v-model="form.category">
-            <option v-for="c in CATEGORIES" :key="c">{{ c }}</option>
-          </select>
-        </label>
-        <label>难度
-          <select v-model="form.difficulty">
-            <option :value="1">简单</option>
-            <option :value="2">中等</option>
-            <option :value="3">困难</option>
-          </select>
-        </label>
-        <label>标签（逗号分隔）<input v-model="form.tagNames" placeholder="并发,JUC"></label>
-        <label>来源<input v-model="form.source" placeholder="字节一面"></label>
-        <div class="modal-actions">
-          <button type="button" class="btn" @click="showAdd = false">取消</button>
-          <button type="submit" class="btn primary">保存</button>
-        </div>
-      </form>
-    </div>
+    <ConfirmDialog
+      :open="!!removeTarget"
+      title="删除题目"
+      :message="removeTarget ? `确定删除「${removeTarget.title}」？删除后不会出现在题库里。` : ''"
+      confirm-text="删除"
+      danger
+      :loading="removing"
+      @cancel="removeTarget = null"
+      @confirm="confirmRemove"
+    />
   </div>
 </template>

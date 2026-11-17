@@ -1,15 +1,22 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { getStats } from '@/api'
+import { DIM_KEYS, dimName } from '@/constants/dimensions'
+import PageHeader from '@/components/PageHeader.vue'
+import StateBlock from '@/components/StateBlock.vue'
+import StatCard from '@/components/StatCard.vue'
+import DimensionBar from '@/components/DimensionBar.vue'
 
 const stats = ref(null)
 const error = ref('')
 const loading = ref(true)
 
-const DIM_NAME = { tech: '技术点覆盖', logic: '逻辑顺序', depth: '深度', expression: '表达' }
-const KEYS = ['tech', 'logic', 'depth', 'expression']
-
 const scores = computed(() => stats.value?.avgScores || {})
+
+function scoreDisplay(key) {
+  const v = scores.value[key]
+  return v != null ? Number(v).toFixed(2) : '-'
+}
 
 onMounted(async () => {
   try {
@@ -24,29 +31,28 @@ onMounted(async () => {
 
 <template>
   <div>
-    <h2>统计</h2>
+    <PageHeader title="统计" subtitle="最近 30 天的作答情况与四维均分" />
 
-    <div v-if="loading" class="loading">加载中…</div>
-    <p v-else-if="error" class="card error-box">{{ error }}</p>
-
-    <template v-else-if="stats">
+    <StateBlock :loading="loading" :error="error" :empty="!stats" empty-text="还没有统计数据">
       <div class="cards-row">
-        <div class="card stat"><b>{{ stats.answerCount }}</b><span>累计作答</span></div>
-        <div class="card stat"><b>{{ stats.evaluatedCount }}</b><span>已评估</span></div>
-        <div class="card stat"><b>{{ stats.streakDays }}</b><span>连续天数</span></div>
-        <div class="card stat"><b>{{ DIM_NAME[stats.weakestDimension] || stats.weakestDimension || '-' }}</b><span>最弱维度</span></div>
+        <StatCard label="累计作答" :value="stats.answerCount" />
+        <StatCard label="已评估" :value="stats.evaluatedCount" />
+        <StatCard label="连续天数" :value="stats.streakDays" />
+        <StatCard label="最弱维度" :value="dimName(stats.weakestDimension) || '-'" />
       </div>
 
       <div class="card">
         <h3>维度均分</h3>
-        <div v-for="k in KEYS" :key="k" class="dim">
-          <div class="dim-head">
-            <span>{{ DIM_NAME[k] }}</span>
-            <span class="muted">{{ scores[k] != null ? Number(scores[k]).toFixed(2) : '-' }}</span>
-          </div>
-          <div class="bar"><i :style="{ width: Math.min(100, (Number(scores[k]) || 0) * 20) + '%' }"></i></div>
+        <div class="dims">
+          <DimensionBar
+            v-for="k in DIM_KEYS"
+            :key="k"
+            :name="dimName(k)"
+            :value="Number(scores[k]) || 0"
+            :display="scoreDisplay(k)"
+          />
         </div>
       </div>
-    </template>
+    </StateBlock>
   </div>
 </template>

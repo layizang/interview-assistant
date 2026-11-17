@@ -31,7 +31,7 @@ CREATE TABLE `user` (
 
 -- ------------------------------------------------------------
 -- 2. 题目（面经题 / 八股题）
---    reference_answer 为空 = 冷启动，由 AI 现场生成后回填
+--    不存题目级参考答案：预置答案不个性化，改由评估阶段针对本次作答生成
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `question`;
 CREATE TABLE `question` (
@@ -41,7 +41,6 @@ CREATE TABLE `question` (
     category         VARCHAR(32)     NOT NULL DEFAULT ''  COMMENT '分类：Java/MySQL/Redis/算法/项目',
     difficulty       TINYINT         NOT NULL DEFAULT 2   COMMENT '1易 2中 3难',
     source           VARCHAR(64)     NOT NULL DEFAULT ''  COMMENT '来源：公司/面经',
-    reference_answer MEDIUMTEXT      NULL                 COMMENT '参考答案，冷启动为空',
     answer_count     INT             NOT NULL DEFAULT 0   COMMENT '作答次数（冗余计数）',
     status           TINYINT         NOT NULL DEFAULT 1   COMMENT '1上架 0下架',
     deleted          TINYINT         NOT NULL DEFAULT 0,
@@ -85,6 +84,7 @@ CREATE TABLE `answer` (
     question_id   BIGINT UNSIGNED NOT NULL,
     user_id       BIGINT UNSIGNED NOT NULL,
     content       MEDIUMTEXT      NOT NULL             COMMENT '用户作答原文',
+    ai_answer     MEDIUMTEXT      NULL                 COMMENT 'AI 针对本次作答生成的参考回答，评估成功后回填',
     status        TINYINT         NOT NULL DEFAULT 0   COMMENT '0草稿 1已提交锁定 2已出评 3评估失败',
     word_count    INT             NOT NULL DEFAULT 0   COMMENT '字符数，用于低质量作答预警',
     submit_time   DATETIME(3)     NULL                 COMMENT '提交时间，一提交即不可改',
@@ -105,7 +105,6 @@ CREATE TABLE `answer_evaluation` (
     id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     answer_id         BIGINT UNSIGNED NOT NULL,
     llm_call_id       BIGINT UNSIGNED NULL            COMMENT '产出这份结果的调用id，可回溯成本',
-    ai_answer         MEDIUMTEXT      NOT NULL        COMMENT 'AI 给出的参考回答',
     tech_level        TINYINT         NOT NULL        COMMENT '技术点覆盖 1~5',
     logic_level       TINYINT         NOT NULL        COMMENT '逻辑顺序 1~5',
     depth_level       TINYINT         NOT NULL        COMMENT '深度 1~5',
@@ -148,7 +147,7 @@ CREATE TABLE `llm_call_log` (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='LLM调用记录';
 
 -- ------------------------------------------------------------
--- 8. 用户行为（收藏 / 点赞）
+-- 8. 用户行为（当前仅收藏）
 --    uk 保证幂等：同一个人对同一个目标同一种行为只能有一条
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `user_action`;
@@ -157,7 +156,7 @@ CREATE TABLE `user_action` (
     user_id     BIGINT UNSIGNED NOT NULL,
     target_type TINYINT         NOT NULL COMMENT '1题目 2作答',
     target_id   BIGINT UNSIGNED NOT NULL,
-    action_type TINYINT         NOT NULL COMMENT '1收藏 2点赞',
+    action_type TINYINT         NOT NULL COMMENT '1收藏',
     create_time DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
     UNIQUE KEY uk_user_target_action (user_id, target_type, target_id, action_type),

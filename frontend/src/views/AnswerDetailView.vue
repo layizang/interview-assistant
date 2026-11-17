@@ -2,7 +2,11 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { getAnswer, getEvaluation, reEvaluate, streamEvaluation } from '@/api'
+import { dimName } from '@/constants/dimensions'
+import { toast } from '@/stores/toast'
+import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import DimensionBar from '@/components/DimensionBar.vue'
 
 const route = useRoute()
 
@@ -12,8 +16,6 @@ const streamText = ref('')
 const streaming = ref(false)
 const loading = ref(true)
 const error = ref('')
-
-const DIM_NAME = { tech: '技术点覆盖', logic: '逻辑顺序', depth: '深度', expression: '表达' }
 
 let stopStream = null
 let pollTimer = null
@@ -47,7 +49,7 @@ function startStream() {
       load()
     } else if (evt.event === 'error') {
       streaming.value = false
-      // W7 之前 SSE 还没实现，退化成轮询，联调期不至于卡死
+      // SSE 未实现时退化为轮询，联调期不至于卡死
       startPolling()
     }
   })
@@ -73,6 +75,7 @@ function startPolling() {
 async function retry() {
   try {
     await reEvaluate(route.params.id)
+    toast('已重新投递评估', 'success')
     await load()
   } catch (e) {
     error.value = e.message
@@ -90,17 +93,20 @@ onBeforeUnmount(() => {
   <div>
     <RouterLink v-if="answer" class="back" :to="`/questions/${answer.questionId}`">← 返回题目</RouterLink>
 
-    <div v-if="loading" class="loading">加载中…</div>
+    <div v-if="loading" class="state-block">加载中…</div>
     <p v-else-if="error" class="card error-box">{{ error }}</p>
 
     <template v-else-if="answer">
+      <PageHeader
+        :title="answer.questionTitle || '作答详情'"
+        :subtitle="`提交于 ${answer.submitTime || '-'}`"
+      >
+        <StatusTag :status="answer.status" />
+      </PageHeader>
+
       <div class="card">
-        <div class="row">
-          <h2 class="question-title">{{ answer.questionTitle || '作答详情' }}</h2>
-          <StatusTag :status="answer.status" />
-        </div>
+        <h3>我的作答</h3>
         <div class="content-block">{{ answer.content }}</div>
-        <div class="muted small">提交于 {{ answer.submitTime || '-' }}</div>
       </div>
 
       <pre v-if="streaming || streamText" class="card stream">{{ streamText }}</pre>
@@ -112,6 +118,7 @@ onBeforeUnmount(() => {
 
       <div v-if="answer.status === 'FAILED' && !evaluation" class="card">
         <h3>评估失败</h3>
+        <p class="muted small">可以重新投递一次评估。</p>
         <button class="btn primary" @click="retry">重新评估</button>
       </div>
 
@@ -119,20 +126,20 @@ onBeforeUnmount(() => {
         <div class="card">
           <h3>四个维度</h3>
           <div class="dims">
-            <div v-for="d in evaluation.dimensions" :key="d.key" class="dim">
-              <div class="dim-head">
-                <span>{{ d.name || DIM_NAME[d.key] || d.key }}</span>
-                <span class="muted">{{ d.level }} / 5</span>
-              </div>
-              <div class="bar"><i :style="{ width: Math.min(100, (d.level || 0) * 20) + '%' }"></i></div>
-              <p class="small">{{ d.comment }}</p>
-            </div>
+            <DimensionBar
+              v-for="d in evaluation.dimensions"
+              :key="d.key"
+              :name="d.name || dimName(d.key)"
+              :value="d.level"
+              :display="`${d.level} / 5`"
+              :comment="d.comment"
+            />
           </div>
         </div>
 
         <div v-if="evaluation.gaps && evaluation.gaps.length" class="card">
           <h3>缺失点</h3>
-          <ul>
+          <ul class="plain-list">
             <li v-for="(g, i) in evaluation.gaps" :key="i">{{ g }}</li>
           </ul>
         </div>
@@ -143,7 +150,10 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="card">
-          <h3>AI 参考答案 <span class="muted small">（prompt {{ evaluation.promptVersion || '-' }}）</span></h3>
+          <h3>
+            AI 参考答案
+            <span class="muted small">（prompt {{ evaluation.promptVersion || '-' }}）</span>
+          </h3>
           <div class="content-block">{{ evaluation.aiAnswer }}</div>
         </div>
       </template>

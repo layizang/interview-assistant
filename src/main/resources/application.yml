@@ -22,8 +22,9 @@ spring:
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
-    # 开发期打印 SQL，上线前务必关掉
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    # SQL 日志交给 SLF4J（能进 logback、能落文件），
+    # 开发期由下方 com.interview=debug 打开，生产环境调到 info 即自动关闭
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
   global-config:
     db-config:
       id-type: auto
@@ -40,3 +41,14 @@ jwt:
 logging:
   level:
     com.interview: debug
+
+---
+# 生产环境：启动时加 SPRING_PROFILES_ACTIVE=prod
+spring:
+  config:
+    activate:
+      on-profile: prod
+
+logging:
+  level:
+    com.interview: info
