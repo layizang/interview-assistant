@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.interview.mapper.QuestionMapper">
+
+    <!--
+      列表查询要点：
+      1. 只查上架且未删除的题（deleted/status 是表字段，不走 @TableLogic 自动拼接，手写 SQL 必须自己带上）
+      2. favorited / myAnswerStatus 用相关子查询一次带出，避免 Service 再发两条查询
+      3. 分页交给 PaginationInnerInterceptor，SQL 里不写 LIMIT
+    -->
+    <select id="selectQuestionPage" resultType="com.interview.vo.QuestionItemVo">
+        SELECT q.id,
+               q.title,
+               q.category,
+               q.difficulty,
+               q.answer_count,
+               q.create_time,
+               EXISTS(SELECT 1
+                      FROM user_action ua
+                      WHERE ua.user_id = #{userId}
+                        AND ua.target_type = 1
+                        AND ua.target_id = q.id
+                        AND ua.action_type = 1) AS favorited,
+               (SELECT CASE a.status
+                           WHEN 0 THEN 'DRAFT'
+                           WHEN 1 THEN 'SUBMITTED'
+                           WHEN 2 THEN 'EVALUATED'
+                           WHEN 3 THEN 'FAILED'
+                           END
+                FROM answer a
+                WHERE a.question_id = q.id
+                  AND a.user_id = #{userId}
+                  AND a.deleted = 0
+                ORDER BY a.id DESC
+                LIMIT 1) AS my_answer_status
+        FROM question q
+        WHERE q.deleted = 0
+          AND q.status = 1
+        <if test="category != null and category != ''">
+            AND q.category = #{category}
+        </if>
+        <if test="difficulty != null">
+            AND q.difficulty = #{difficulty}
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND (q.title LIKE CONCAT('%', #{keyword}, '%')
+                 OR q.content LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <if test="tagId != null">
+            AND EXISTS(SELECT 1
+                       FROM question_tag qt
+                       WHERE qt.question_id = q.id
+                         AND qt.tag_id = #{tagId})
+        </if>
+        <if test="favorited != null and favorited">
+            AND EXISTS(SELECT 1
+                       FROM user_action ua2
+                       WHERE ua2.user_id = #{userId}
+                         AND ua2.target_type = 1
+                         AND ua2.target_id = q.id
+                         AND ua2.action_type = 1)
+        </if>
+        ORDER BY q.create_time DESC, q.id DESC
+    </select>
+
+    <select id="selectQuestionDetail" resultType="com.interview.vo.QuestionDetailVo">
+        SELECT q.id,
+               q.title,
+               q.content,
+               q.category,
+               q.difficulty,
+               q.source,
+               q.answer_count,
+               q.create_time,
+               EXISTS(SELECT 1
+                      FROM user_action ua
+                      WHERE ua.user_id = #{userId}
+                        AND ua.target_type = 1
+                        AND ua.target_id = q.id
+                        AND ua.action_type = 1) AS favorited,
+               (SELECT CASE a.status
+                           WHEN 0 THEN 'DRAFT'
+                           WHEN 1 THEN 'SUBMITTED'
+                           WHEN 2 THEN 'EVALUATED'
+                           WHEN 3 THEN 'FAILED'
+                           END
+                FROM answer a
+                WHERE a.question_id = q.id
+                  AND a.user_id = #{userId}
+                  AND a.deleted = 0
+                ORDER BY a.id DESC
+                LIMIT 1) AS my_answer_status
+        FROM question q
+        WHERE q.id = #{id}
+          AND q.deleted = 0
+          AND q.status = 1
+    </select>
+
+</mapper>

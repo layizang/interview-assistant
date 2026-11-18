@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.interview.mapper.TagMapper">
+
+    <select id="selectTagsByQuestionIds" resultType="com.interview.vo.QuestionTagRow">
+        SELECT qt.question_id,
+               t.id AS tag_id,
+               t.name
+        FROM question_tag qt
+                 JOIN tag t ON t.id = qt.tag_id
+        WHERE qt.question_id IN
+        <foreach collection="questionIds" item="qid" open="(" separator="," close=")">
+            #{qid}
+        </foreach>
+        ORDER BY t.use_count DESC, t.id ASC
+    </select>
+
+    <update id="updateUseCount">
+        UPDATE tag
+        SET use_count = GREATEST(use_count + #{delta}, 0)
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </update>
+
+</mapper>

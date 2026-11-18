@@ -23,12 +23,14 @@ import com.interview.vo.QuestionItemVo;
 import com.interview.vo.QuestionTagRow;
 import com.interview.vo.TagSimpleVo;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class QuestionServiceImpl extends ServiceImpl<QuestionMapper, Question> implements QuestionService {
@@ -74,6 +76,7 @@ public class QuestionServiceImpl extends ServiceImpl<QuestionMapper, Question> i
                         .distinct()
                         .toList();
         questionsTagOfsave(tagNames, id);
+        log.info("题目新增成功 id={} title={} tagCount={}", id, question.getTitle(), tagNames.size());
         return id;
     }
 
@@ -87,6 +90,7 @@ public class QuestionServiceImpl extends ServiceImpl<QuestionMapper, Question> i
                     tag1 = new Tag();
                     tag1.setName(tag);
                     tagMapper.insert(tag1);
+                    log.info("自动创建标签 id={} name={}", tag1.getId(), tag);
                 }
                 tagId = tag1.getId();
                 QuestionTag questionTag = new QuestionTag();
@@ -113,6 +117,7 @@ public class QuestionServiceImpl extends ServiceImpl<QuestionMapper, Question> i
         BeanUtil.copyProperties(req, question);
         question.setId(id);
         updateById(question);
+        log.info("题目更新成功 id={}", id);
         List<String> tags = req.getTagNames();
         if(tags==null)
             return;
@@ -148,6 +153,7 @@ public class QuestionServiceImpl extends ServiceImpl<QuestionMapper, Question> i
             throw new BizException(ErrorCode.NOT_FOUND, "题目不存在");
         }
         deleteQuestionsTag(id);
+        log.info("题目删除成功 id={}", id);
     }
 
     @Override
