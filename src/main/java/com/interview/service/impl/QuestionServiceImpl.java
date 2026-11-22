@@ -25,6 +25,7 @@ import com.interview.vo.TagSimpleVo;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -89,8 +90,14 @@ public class QuestionServiceImpl extends ServiceImpl<QuestionMapper, Question> i
                 if (tag1 == null) {
                     tag1 = new Tag();
                     tag1.setName(tag);
-                    tagMapper.insert(tag1);
-                    log.info("自动创建标签 id={} name={}", tag1.getId(), tag);
+                    try {
+                        tagMapper.insert(tag1);
+                        log.info("自动创建标签 id={} name={}", tag1.getId(), tag);
+                    } catch (DuplicateKeyException e) {
+                        // 并发下别人刚插了同名标签，重查一次直接复用
+                        tag1 = tagMapper.selectOne(new LambdaQueryWrapper<Tag>().eq(Tag::getName, tag));
+                        log.info("标签并发创建，复用已有标签 id={} name={}", tag1.getId(), tag);
+                    }
                 }
                 tagId = tag1.getId();
                 QuestionTag questionTag = new QuestionTag();

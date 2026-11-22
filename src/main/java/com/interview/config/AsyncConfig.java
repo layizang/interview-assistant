@@ -1,0 +1,34 @@
+package com.interview.config;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableAsync;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+
+import java.util.concurrent.ThreadPoolExecutor;
+
+/**
+ * 评估专用线程池。参数按个人部署的并发量给：
+ * 2 个常驻线程足够（评估是慢任务，不是高并发入口），队列 200 兜突发。
+ * 拒绝策略用 AbortPolicy：队列满时立刻失败，由投递方捕获后把作答记为 FAILED，
+ * 不能用 CallerRunsPolicy——那会卡住提交接口的 Tomcat 线程。
+ */
+@Configuration
+@EnableAsync
+public class AsyncConfig {
+
+    @Bean("evaluationExecutor")
+    public ThreadPoolTaskExecutor evaluationExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(4);
+        executor.setQueueCapacity(200);
+        executor.setThreadNamePrefix("eval-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+        // 关服务时等手上的评估跑完，避免 answer 永远停在 SUBMITTED
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(30);
+        executor.initialize();
+        return executor;
+    }
+}

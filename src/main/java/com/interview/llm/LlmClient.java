@@ -1,0 +1,137 @@
+package com.interview.llm;
+
+import cn.hutool.json.JSONArray;
+import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
+import com.interview.common.BizException;
+import com.interview.common.ErrorCode;
+import com.interview.config.LlmProperties;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/**
+ * OpenAI 兼容协议的 LLM 客户端。接口契约见 docs/eval-contract.md。
+ *
+ * 实现顺序：
+ * 1. complete()：非流式，供 4.3 投递 / 4.6 轮询使用
+ * 2. stream()：流式，供 4.7 SSE 使用
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class LlmClient {
+
+    /** 网络错误 / 5xx 最多尝试 2 次（首次 + 重试 1 次） */
+    private static final int MAX_ATTEMPTS = 2;
+
+    private final RestClient llmRestClient;
+    private final LlmProperties props;
+
+    /**
+     * 非流式调用。
+     *
+     * 流程：组装 body → POST /chat/completions → 解析 choices[0].message.content 和 usage。
+     * 4xx 直接失败不重试（key 错、模型不存在，重试也没用）；网络错误 / 5xx 重试 1 次。
+     */
+    public LlmResponse complete(String systemPrompt, String userPrompt) {
+        Map<String, Object> body = buildBody(systemPrompt, userPrompt, false);
+        String requestJson = JSONUtil.toJsonStr(body);
+
+        RuntimeException lastError = null;
+        long start = System.currentTimeMillis();
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            try {
+                // 响应先当字符串收，再自己解析：要同时拿 content 和 usage
+                String raw = llmRestClient.post()
+                        .uri("/chat/completions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(body)
+                        .retrieve()
+                        .body(String.class);
+                return parse(raw, requestJson, System.currentTimeMillis() - start);
+            } catch (RestClientResponseException e) {
+                int status = e.getStatusCode().value();
+                if (!e.getStatusCode().is5xxServerError()) {
+                    // 4xx：配置或请求有问题，重试没有意义
+                    throw new BizException(ErrorCode.AI_SERVICE_ERROR,
+                            "LLM 调用失败 HTTP " + status + "：" + truncate(e.getResponseBodyAsString(), 200));
+                }
+                lastError = e;
+                log.warn("LLM 5xx，第 {}/{} 次尝试失败 status={}", attempt, MAX_ATTEMPTS, status);
+            } catch (ResourceAccessException e) {
+                // 超时 / 连不上
+                lastError = e;
+                log.warn("LLM 网络异常，第 {}/{} 次尝试失败：{}", attempt, MAX_ATTEMPTS, e.getMessage());
+            }
+        }
+        throw new BizException(ErrorCode.AI_SERVICE_ERROR,
+                "LLM 调用失败：" + (lastError == null ? "未知错误" : lastError.getMessage()));
+    }
+
+    /**
+     * 流式调用。
+     *
+     * TODO 第 4 步（你写，先不用管）：
+     * 请求体同 complete()，另加 stream=true 和 stream_options.include_usage=true；
+     * 逐行读 SSE 的 data: 行，取 choices[0].delta.content 回调 onDelta；
+     * 最后一个 chunk 带 usage；完整文本拼好后返回。
+     */
+    public LlmResponse stream(String systemPrompt, String userPrompt, Consumer<String> onDelta) {
+        throw new UnsupportedOperationException("TODO 第 4 步：实现 LlmClient.stream");
+    }
+
+    /**
+     * 组装 OpenAI 兼容请求体。用 LinkedHashMap 是为了 request_json 落库后字段顺序稳定、方便对比。
+     */
+    private Map<String, Object> buildBody(String systemPrompt, String userPrompt, boolean stream) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", props.getModel());
+        body.put("messages", List.of(
+                Map.of("role", "system", "content", systemPrompt),
+                Map.of("role", "user", "content", userPrompt)));
+        body.put("temperature", 0.3);
+        body.put("max_tokens", 2000);
+        body.put("response_format", Map.of("type", "json_object"));
+        if (stream) {
+            body.put("stream", true);
+            // 流式默认不返回 usage，必须显式要求，否则 token 统计为 0
+            body.put("stream_options", Map.of("include_usage", true));
+        }
+        return body;
+    }
+
+    /** 解析响应。content 为空说明模型没按契约返回，直接失败，不把空串写进库。 */
+    private LlmResponse parse(String raw, String requestJson, long latencyMs) {
+        JSONObject json = JSONUtil.parseObj(raw);
+        JSONArray choices = json.getJSONArray("choices");
+        if (choices == null || choices.isEmpty()) {
+            throw new BizException(ErrorCode.AI_SERVICE_ERROR, "LLM 返回缺少 choices：" + truncate(raw, 200));
+        }
+        String content = choices.getJSONObject(0).getJSONObject("message").getStr("content");
+        if (content == null || content.isBlank()) {
+            throw new BizException(ErrorCode.AI_SERVICE_ERROR, "LLM 返回内容为空");
+        }
+
+        JSONObject usage = json.getJSONObject("usage");
+        int promptTokens = usage == null ? 0 : usage.getInt("prompt_tokens", 0);
+        int completionTokens = usage == null ? 0 : usage.getInt("completion_tokens", 0);
+        return new LlmResponse(content, requestJson, promptTokens, completionTokens, latencyMs);
+    }
+
+    private String truncate(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        return s.length() <= max ? s : s.substring(0, max) + "...";
+    }
+}

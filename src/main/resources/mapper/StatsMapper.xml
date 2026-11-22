@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.interview.mapper.StatsMapper">
+
+    <!--
+      统计口径：
+      1. 区间 = [start, end)，start 为今天往前 days-1 天的 0 点，end 为明天 0 点
+      2. 只算提交过的作答（submit_time 非空即已提交，草稿天然被排除）
+      3. 手写 SQL 自己带 deleted = 0
+    -->
+    <select id="selectSummary" resultType="com.interview.vo.StatsSummaryRow">
+        SELECT COUNT(*)                                                    AS answer_count,
+               COALESCE(SUM(CASE WHEN a.status = 2 THEN 1 ELSE 0 END), 0)  AS evaluated_count
+        FROM answer a
+        WHERE a.user_id = #{userId}
+          AND a.deleted = 0
+          AND a.submit_time &gt;= #{start}
+          AND a.submit_time &lt; #{end}
+    </select>
+
+    <select id="selectAvgScores" resultType="com.interview.vo.AvgScoresVo">
+        SELECT COALESCE(ROUND(AVG(e.tech_level), 1), 0)       AS tech,
+               COALESCE(ROUND(AVG(e.logic_level), 1), 0)      AS logic,
+               COALESCE(ROUND(AVG(e.depth_level), 1), 0)      AS depth,
+               COALESCE(ROUND(AVG(e.expression_level), 1), 0) AS expression
+        FROM answer_evaluation e
+                 JOIN answer a ON a.id = e.answer_id
+        WHERE a.user_id = #{userId}
+          AND a.deleted = 0
+          AND a.status = 2
+          AND a.submit_time &gt;= #{start}
+          AND a.submit_time &lt; #{end}
+    </select>
+
+    <select id="selectDailyCounts" resultType="com.interview.vo.DailyCountVo">
+        SELECT DATE_FORMAT(a.submit_time, '%Y-%m-%d') AS `date`,
+               COUNT(*)                               AS `count`
+        FROM answer a
+        WHERE a.user_id = #{userId}
+          AND a.deleted = 0
+          AND a.submit_time &gt;= #{start}
+          AND a.submit_time &lt; #{end}
+        GROUP BY DATE_FORMAT(a.submit_time, '%Y-%m-%d')
+        ORDER BY `date`
+    </select>
+
+    <!-- 连续作答天数不看 days 区间，按全部历史算；今天没作答则从今天断开 -->
+    <select id="selectSubmitDates" resultType="java.time.LocalDate">
+        SELECT DISTINCT DATE(a.submit_time) AS d
+        FROM answer a
+        WHERE a.user_id = #{userId}
+          AND a.deleted = 0
+          AND a.submit_time IS NOT NULL
+        ORDER BY d DESC
+    </select>
+
+</mapper>

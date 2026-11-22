@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.interview.mapper.AnswerMapper">
+
+
+    <select id="selectMyPage" resultType="com.interview.vo.AnswerItemVo">
+        select
+        a.id,
+        a.question_id,
+        q.title AS question_title,
+        CASE a.status
+        WHEN 0 THEN 'DRAFT'
+        WHEN 1 THEN 'SUBMITTED'
+        WHEN 2 THEN 'EVALUATED'
+        WHEN 3 THEN 'FAILED'
+        END AS status,
+        a.word_count,
+        a.submit_time,
+        ROUND((ae.tech_level + ae.logic_level + ae.depth_level + ae.expression_level) / 4, 2) AS avg_score,
+        ae.depth_level
+
+        from answer a join
+        question q on a.question_id=q.id
+        left join answer_evaluation ae on a.id=ae.answer_id
+        where a.user_id = #{userId}
+          and a.deleted = 0
+        <if test="questionId != null">
+          and a.question_id = #{questionId}
+        </if>
+        order by a.submit_time desc
+
+
+
+    </select>
+</mapper>

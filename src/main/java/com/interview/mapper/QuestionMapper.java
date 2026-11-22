@@ -6,6 +6,7 @@ import com.interview.entity.Question;
 import com.interview.vo.QuestionDetailVo;
 import com.interview.vo.QuestionItemVo;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 /**
  * 题库 Mapper。
@@ -34,4 +35,6 @@ public interface QuestionMapper extends BaseMapper<Question> {
      * tags 字段由 Service 单独填充。
      */
     QuestionDetailVo selectQuestionDetail(@Param("id") Long id, @Param("userId") Long userId);
+@Select("select answer_count from question where id=#{questionId}")
+    Long selectAnswerCount(Long questionId);
 }
