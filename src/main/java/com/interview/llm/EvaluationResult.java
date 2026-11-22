@@ -17,11 +17,8 @@ public class EvaluationResult {
     /** 必须为 EVALUATE_ANSWER */
     private String type;
 
-    /** 参考答案正文，落 answer.ai_answer */
+    /** 参考答案正文（含 AI 的表达风格），落 answer.ai_answer */
     private String text;
-
-    /** 预留的口语化回应，v1 恒为空 */
-    private String chat;
 
     private Map<String, Dimension> dimensions;
 

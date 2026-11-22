@@ -7,7 +7,9 @@ import com.interview.dto.AnswerSaveRequest;
 import com.interview.service.AnswerService;
 import com.interview.vo.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @RestController
 @RequestMapping("/answers")
@@ -45,5 +47,11 @@ public class AnswerController {
     @PostMapping("/{id}/evaluate")
     public Result<AnswerStatusVo> reEvaluate(@PathVariable Long id) {
         return Result.ok(service.reEvaluate(id));
+    }
+
+    /** 4.7 不套统一返回体，直接推 SSE */
+    @GetMapping(value = "/{id}/evaluation/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter stream(@PathVariable Long id) {
+        return service.streamEvaluation(id);
     }
 }

@@ -74,6 +74,18 @@ JWT payload：`sub` = 用户 id，`jti` = 随机 UUID，`exp` = 过期时间。
 
 `yyyy-MM-dd HH:mm:ss`，时区固定 `GMT+8`。
 
+### 0.7 同名字段 `content` 的归属
+
+`content` 在两个模块里含义不同，一律以所在模块的响应示例和字段表为准：
+
+| 模块 | 来源 | 含义 |
+|---|---|---|
+| 题目 `/questions` | `question.content` | 题干 |
+| 作答 `/answers` | `answer.content` | 用户作答原文 |
+
+- 作答模块的所有响应里，**题干正文不回传**，只给 `questionTitle`（= `question.title`），避免和作答 `content` 混淆。
+- 作答模块的 `questionId` 指向 `question.id`，`id` 一律指 `answer.id`。
+
 ---
 
 ## 1. 认证模块 `/auth`
@@ -224,7 +236,7 @@ JWT payload：`sub` = 用户 id，`jti` = 随机 UUID，`exp` = 过期时间。
 
 `GET /questions/{id}`
 
-**响应**（列表字段 + `content` + `source`）：
+**响应**（列表字段 + `content` + `source`）。这里的 `content` 是题干（`question.content`）：
 
 ```json
 {
@@ -267,7 +279,7 @@ JWT payload：`sub` = 用户 id，`jti` = 随机 UUID，`exp` = 过期时间。
 | 字段 | 必填 | 说明 |
 |---|---|---|
 | title | 是 | 最多 200 字 |
-| content | 是 | 题干 |
+| content | 是 | 题干（`question.content`） |
 | category | 否 | 默认空串 |
 | difficulty | 否 | 默认 2 |
 | source | 否 | 来源，默认空串 |
@@ -347,6 +359,7 @@ JWT payload：`sub` = 用户 id，`jti` = 随机 UUID，`exp` = 过期时间。
 > 状态机：`DRAFT → SUBMITTED → EVALUATED`，以及 `FAILED`（评估失败，可重试）
 > **一旦 SUBMITTED，内容不可再改**（409）。
 > 同一题允许多次作答，每次都产生新的 `id`。
+> **字段归属：本模块的 `content` 一律指 `answer.content`（用户作答原文）；题干正文不回传，只给 `questionTitle`（`question.title`）；`questionId` 指向 `question.id`，`id` 一律指 `answer.id`。**
 
 ### 4.1 创建草稿
 
@@ -355,6 +368,11 @@ JWT payload：`sub` = 用户 id，`jti` = 随机 UUID，`exp` = 过期时间。
 ```json
 { "questionId": "10", "content": "synchronized 是…" }
 ```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| questionId | 是 | 指向 `question.id` |
+| content | 是 | 用户作答原文（`answer.content`） |
 
 约束：同一用户对同一题目**只允许存在一份 DRAFT**，重复创建返回已有的那份（幂等）。
 
@@ -383,6 +401,8 @@ JWT payload：`sub` = 用户 id，`jti` = 随机 UUID，`exp` = 过期时间。
 { "content": "修改后的内容…" }
 ```
 
+`content` = 用户作答原文（`answer.content`），修改时只接受这一个字段，`questionId` 不可改。
+
 仅 `DRAFT` 状态可改，否则 409。
 
 **响应**：
@@ -408,6 +428,7 @@ JWT payload：`sub` = 用户 id，`jti` = 随机 UUID，`exp` = 过期时间。
 
 - 校验：字数 ≥ 20（低于此值直接 400，别浪费 token）
 - 动作：`status=DRAFT → SUBMITTED`，写 `submitTime`，题目 `answerCount+1`，投递评估任务
+- 响应字段：`id` = `answer.id`，`status` = `answer.status`，`submitTime` = `answer.submit_time`（首次提交时间，重复提交不覆盖）
 
 **响应**：
 
@@ -458,12 +479,16 @@ JWT payload：`sub` = 用户 id，`jti` = 随机 UUID，`exp` = 过期时间。
 }
 ```
 
-| 字段 | 说明 |
-|---|---|
-| wordCount | 字符数 |
-| submitTime | 未提交的草稿为 `null` |
-| avgScore | 四维分数均值；未出评时为 `null` |
-| depthLevel | 深度维度分；未出评时为 `null` |
+| 字段 | 来源 | 说明 |
+|---|---|---|
+| id | `answer.id` | 作答 id |
+| questionId | `answer.question_id` → `question.id` | 题目 id |
+| questionTitle | `question.title` | 题目标题，**不是题干正文** |
+| status | `answer.status` | 数字 0~3 转成字符串返回 |
+| wordCount | `answer.word_count` | 字符数 |
+| submitTime | `answer.submit_time` | 未提交的草稿为 `null` |
+| avgScore | `answer_evaluation` 四维均值 | 未出评时为 `null` |
+| depthLevel | `answer_evaluation.depth_level` | 未出评时为 `null` |
 
 错误：401
 
@@ -481,7 +506,7 @@ JWT payload：`sub` = 用户 id，`jti` = 随机 UUID，`exp` = 过期时间。
     "id": "5",
     "questionId": "10",
     "questionTitle": "synchronized 锁升级过程",
-    "content": "用户作答原文…",
+    "content": "用户作答原文（answer.content）…",
     "status": "EVALUATED",
     "submitTime": "2026-11-14 10:05:00",
     "evaluation": {
@@ -501,15 +526,21 @@ JWT payload：`sub` = 用户 id，`jti` = 随机 UUID，`exp` = 过期时间。
 }
 ```
 
-| 字段 | 说明 |
-|---|---|
-| content | 用户作答原文 |
-| evaluation | `status != EVALUATED` 时为 `null` |
-| evaluation.aiAnswer | AI 针对**本次作答**生成的参考回答（不是题目级预置答案） |
-| dimensions | 固定 4 项，`key` 固定为 tech / logic / depth / expression，`level` 1~5 |
-| gaps | 具体缺失点数组 |
-| nextAction | 下一步改进动作 |
-| promptVersion | 产出这份结果的 prompt 版本 |
+| 字段 | 来源 | 说明 |
+|---|---|---|
+| id | `answer.id` | 作答 id |
+| questionId | `answer.question_id` → `question.id` | 题目 id |
+| questionTitle | `question.title` | 题目标题，**题干正文不回传** |
+| content | `answer.content` | 用户作答原文，**不是题干** |
+| status | `answer.status` | 数字 0~3 转成字符串返回 |
+| submitTime | `answer.submit_time` | 草稿为 `null` |
+| evaluation | `answer_evaluation` + `answer.ai_answer` | `status != EVALUATED` 时为 `null` |
+| evaluation.aiAnswer | `answer.ai_answer` | AI 针对**本次作答**生成的参考回答（不是题目级预置答案） |
+| evaluation.dimensions | `answer_evaluation` 四列 | 固定 4 项，`key` 固定为 tech / logic / depth / expression，`level` 1~5 |
+| evaluation.gaps | `answer_evaluation.gaps` | 具体缺失点数组 |
+| evaluation.nextAction | `answer_evaluation.next_action` | 下一步改进动作 |
+| evaluation.promptVersion | `answer_evaluation.prompt_version` | 产出这份结果的 prompt 版本 |
+| evaluation.createTime | `answer_evaluation.create_time` | 评估时间 |
 
 错误：401、403（查看他人作答）、404
 
@@ -588,8 +619,8 @@ data: {"message":"AI 服务超时"}
 | error | `{ message }`，之后连接关闭，`answer.status = FAILED` |
 
 - 前端先展示 `chunk` 拼接的流式文本，`done` 到达后再渲染四维度卡片
-- **同一份作答同时只允许一个生成中的流**；重复发起返回 429
-- 错误：401、403、404、429
+- **同一份作答同时只允许一个生成中的流**；重复发起时在流内返回 `error` 事件（`message` 为「该作答已有正在进行的流」），不使用 HTTP 429——SSE 端点的错误统一走事件，避免内容协商冲突
+- 错误：401、403、404（建立连接前）；建立后的错误（重复流、模型失败）统一通过 `error` 事件返回
 
 ### 4.8 重新评估
 
@@ -610,6 +641,7 @@ data: {"message":"AI 服务超时"}
 }
 ```
 
+- 响应字段：`id` = `answer.id`，`status` = `answer.status`
 - 限流：每人每天 20 次（429）
 - 错误：401、403、404、409（DRAFT / SUBMITTED 状态不可重新评估）、429
 

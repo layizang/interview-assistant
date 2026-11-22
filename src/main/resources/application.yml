@@ -9,7 +9,7 @@ spring:
     url: jdbc:mysql://localhost:3306/interview_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     username: ${MYSQL_USER:root}
     # 密码不写死在仓库里：启动前设置环境变量 MYSQL_PASSWORD，或在 IDEA 运行配置里填
-    password: ${MYSQL_PASSWORD:951236}
+    password: ${MYSQL_PASSWORD:}
   data:
     redis:
       host: localhost

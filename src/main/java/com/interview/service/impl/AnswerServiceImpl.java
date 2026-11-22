@@ -2,7 +2,6 @@ package com.interview.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -31,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.Duration;
 import java.time.LocalDate;
@@ -51,6 +51,8 @@ public class AnswerServiceImpl extends ServiceImpl<AnswerMapper,Answer> implemen
     private final AnswerEvaluationMapper evaluationMapper;
     private final EvaluationService service;
     private final StringRedisTemplate redis;
+    private final EvaluationStreamHub streamHub;
+    private final EvaluationVoAssembler voAssembler;
     @Override
     public AnswerDraftVo create(AnswerSaveRequest req) {
         if(req.getQuestionId()==null|| StrUtil.isBlank(req.getContent())){
@@ -228,7 +230,7 @@ public class AnswerServiceImpl extends ServiceImpl<AnswerMapper,Answer> implemen
                     new LambdaQueryWrapper<AnswerEvaluation>()
                             .eq(AnswerEvaluation::getAnswerId, id));
             if(evaluation!=null){
-                vo.setEvaluation(toEvaluationVo(answer, evaluation));
+                vo.setEvaluation(voAssembler.toVo(answer, evaluation));
             }
         }
         return vo;
@@ -252,10 +254,71 @@ public class AnswerServiceImpl extends ServiceImpl<AnswerMapper,Answer> implemen
                 new LambdaQueryWrapper<AnswerEvaluation>()
                         .eq(AnswerEvaluation::getAnswerId, id));
         if(evaluation!=null){
-            vo.setEvaluation(toEvaluationVo(answer, evaluation));
+            vo.setEvaluation(voAssembler.toVo(answer, evaluation));
         }
 
         return vo;
+    }
+
+    @Override
+    public SseEmitter streamEvaluation(Long id) {
+        Answer answer = getById(id);
+        if (answer == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "回答不存在");
+        }
+        if (!answer.getUserId().equals(UserContext.require())) {
+            throw new BizException(ErrorCode.FORBIDDEN, "错误的用户");
+        }
+
+        SseEmitter emitter = new SseEmitter(180_000L);
+        emitter.onCompletion(() -> streamHub.detach(id, emitter));
+        emitter.onTimeout(() -> {
+            streamHub.detach(id, emitter);
+            streamHub.completeEmitter(emitter);
+        });
+        emitter.onError(e -> streamHub.detach(id, emitter));
+
+        Integer status = answer.getStatus();
+        String statusName = AnswerStatus.toName(status);
+
+        if (status != null && status == AnswerStatus.EVALUATED) {
+            AnswerEvaluation evaluation = evaluationMapper.selectOne(
+                    new LambdaQueryWrapper<AnswerEvaluation>()
+                            .eq(AnswerEvaluation::getAnswerId, id));
+            streamHub.sendMeta(emitter, statusName);
+            streamHub.sendDone(emitter, evaluation == null ? null : voAssembler.toVo(answer, evaluation));
+            streamHub.completeEmitter(emitter);
+            return emitter;
+        }
+        if (status != null && status == AnswerStatus.FAILED) {
+            streamHub.sendMeta(emitter, statusName);
+            streamHub.sendError(emitter, "评估失败，可以重新评估");
+            streamHub.completeEmitter(emitter);
+            return emitter;
+        }
+        if (status == null || status != AnswerStatus.SUBMITTED) {
+            streamHub.sendMeta(emitter, statusName);
+            streamHub.sendError(emitter, "作答尚未提交，无法评估");
+            streamHub.completeEmitter(emitter);
+            return emitter;
+        }
+
+        // SUBMITTED：挂到正在跑的生成任务上；任务不在（重启过）就明确报错
+        if (!streamHub.hasSession(id)) {
+            streamHub.sendMeta(emitter, statusName);
+            streamHub.sendError(emitter, "评估任务未在运行，请重新评估");
+            streamHub.completeEmitter(emitter);
+            return emitter;
+        }
+        if (!streamHub.tryAttach(id, emitter)) {
+            // SSE 端点不能靠 HTTP 状态码报错（Accept 只认 event-stream，异常处理器会被内容协商拒绝），
+            // 按 SSE 惯例在流内发 error 事件
+            streamHub.sendMeta(emitter, statusName);
+            streamHub.sendError(emitter, "该作答已有正在进行的流");
+            streamHub.completeEmitter(emitter);
+            return emitter;
+        }
+        return emitter;
     }
 
     @Override
@@ -289,36 +352,6 @@ public class AnswerServiceImpl extends ServiceImpl<AnswerMapper,Answer> implemen
         BeanUtil.copyProperties(answer,vo);
         vo.setStatus(AnswerStatus.toName(answer.getStatus()));
         return vo;
-    }
-
-    private AnswerEvaluationVo toEvaluationVo(Answer answer, AnswerEvaluation ev) {
-        AnswerEvaluationVo vo = new AnswerEvaluationVo();
-        vo.setAiAnswer(answer.getAiAnswer());
-        // 实体把四维拆成四列，这里拼回固定顺序的 List
-        vo.setDimensions(List.of(
-                new EvaluationDimensionVo("tech", "技术点覆盖", ev.getTechLevel(), comment(ev, "tech")),
-                new EvaluationDimensionVo("logic", "逻辑顺序", ev.getLogicLevel(), comment(ev, "logic")),
-                new EvaluationDimensionVo("depth", "深度", ev.getDepthLevel(), comment(ev, "depth")),
-                new EvaluationDimensionVo("expression", "表达", ev.getExpressionLevel(), comment(ev, "expression"))));
-        vo.setGaps(StrUtil.isBlank(ev.getGaps()) ? List.of() : JSONUtil.toList(ev.getGaps(), String.class));
-        vo.setNextAction(ev.getNextAction());
-        vo.setPromptVersion(ev.getPromptVersion());
-        vo.setCreateTime(ev.getCreateTime());
-        return vo;
-    }
-
-    /** 维度评语不单独建列，存在 raw_result 的 dimensions.<key>.comment 里 */
-    private String comment(AnswerEvaluation ev, String key) {
-        if (StrUtil.isBlank(ev.getRawResult())) {
-            return "";
-        }
-        try {
-            Object v = JSONUtil.getByPath(JSONUtil.parseObj(ev.getRawResult()),
-                    "dimensions." + key + ".comment");
-            return v == null ? "" : v.toString();
-        } catch (Exception e) {
-            return "";
-        }
     }
 
     private AnswerStatusVo toStatusVo(Answer answer) {

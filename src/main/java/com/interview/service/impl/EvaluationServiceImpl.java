@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.interview.common.AnswerStatus;
 import com.interview.config.LlmProperties;
 import com.interview.entity.Answer;
+import com.interview.entity.AnswerEvaluation;
 import com.interview.entity.LlmCallLog;
 import com.interview.entity.Question;
 import com.interview.llm.EvaluationParser;
@@ -11,6 +12,7 @@ import com.interview.llm.EvaluationPrompts;
 import com.interview.llm.EvaluationResult;
 import com.interview.llm.LlmClient;
 import com.interview.llm.LlmResponse;
+import com.interview.llm.TextFieldExtractor;
 import com.interview.mapper.AnswerMapper;
 import com.interview.mapper.LlmCallLogMapper;
 import com.interview.mapper.QuestionMapper;
@@ -45,9 +47,13 @@ public class EvaluationServiceImpl implements EvaluationService {
     private final EvaluationPersister persister;
     private final LlmProperties llmProperties;
     private final ThreadPoolTaskExecutor evaluationExecutor;
+    private final EvaluationStreamHub streamHub;
+    private final EvaluationVoAssembler voAssembler;
 
     @Override
     public void evaluateAsync(Long answerId) {
+        // 先把会话建好：SSE 可能比线程池任务先连上来
+        streamHub.create(answerId);
         try {
             // 投递到这里就返回，真正的活在 eval- 线程里跑
             evaluationExecutor.execute(() -> run(answerId));
@@ -55,6 +61,7 @@ public class EvaluationServiceImpl implements EvaluationService {
             // 队列满：不能让提交接口 500，把作答标记失败，用户可用 4.8 重试
             log.error("评估任务投递失败，线程池队列已满 answerId={}", answerId, e);
             persister.markFailed(answerId);
+            streamHub.fail(answerId, "评估队列已满，请稍后重试");
         }
     }
 
@@ -66,6 +73,7 @@ public class EvaluationServiceImpl implements EvaluationService {
             Answer answer = answerMapper.selectById(answerId);
             if (answer == null || answer.getStatus() == null
                     || answer.getStatus() != AnswerStatus.SUBMITTED) {
+                streamHub.fail(answerId, "评估任务未在运行，请重新评估");
                 return;
             }
 
@@ -74,6 +82,7 @@ public class EvaluationServiceImpl implements EvaluationService {
             if (question == null || question.getTitle() == null) {
                 log.warn("评估失败：题目不存在 answerId={} questionId={}", answerId, answer.getQuestionId());
                 persister.markFailed(answerId);
+                streamHub.fail(answerId, "题目不存在，无法评估");
                 return;
             }
 
@@ -99,15 +108,20 @@ public class EvaluationServiceImpl implements EvaluationService {
             llmCallLogMapper.insert(callLog);
             logId = callLog.getId();
 
-            // e. 慢 IO，不在事务里
-            LlmResponse response = llmClient.complete(EvaluationPrompts.SYSTEM, userPrompt);
+            // e. 慢 IO，不在事务里。边收边把 "text" 字段的增量推给 SSE
+            TextFieldExtractor extractor = new TextFieldExtractor(
+                    text -> streamHub.publish(answerId, text));
+            LlmResponse response = llmClient.stream(
+                    EvaluationPrompts.SYSTEM, userPrompt, extractor::accept);
 
             // f. 回填调用记录
             updateLogSuccess(logId, response, System.currentTimeMillis() - start);
 
             // g. 解析 + 短事务落库
             EvaluationResult result = EvaluationParser.parse(response.getContent());
-            persister.saveSuccess(answerId, result, logId, response.getContent());
+            AnswerEvaluation saved = persister.saveSuccess(answerId, result, logId, response.getContent());
+            answer.setAiAnswer(result.getText());
+            streamHub.complete(answerId, voAssembler.toVo(answer, saved));
 
             log.info("评估完成 answerId={} tokens={}+{} latencyMs={}",
                     answerId, response.getPromptTokens(), response.getCompletionTokens(),
@@ -116,6 +130,7 @@ public class EvaluationServiceImpl implements EvaluationService {
             // h. 任何异常都落 FAILED，并把原因写进调用记录，避免状态卡死
             log.error("评估失败 answerId={}", answerId, e);
             persister.markFailed(answerId);
+            streamHub.fail(answerId, truncate(e.getMessage(), 200));
             if (logId != null) {
                 updateLogFailed(logId, e, System.currentTimeMillis() - start);
             }

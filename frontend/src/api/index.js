@@ -97,6 +97,12 @@ export function streamEvaluation(answerId, onEvent) {
     if (!res.ok || !res.body) {
       throw new Error(`SSE 连接失败 HTTP ${res.status}`)
     }
+    // 项目约定业务错误是 HTTP 200 + JSON（如 429），必须识别出来，否则会被当成空流静默结束
+    const contentType = res.headers.get('content-type') || ''
+    if (!contentType.includes('text/event-stream')) {
+      const body = await res.json().catch(() => ({}))
+      throw new Error(body.message || `SSE 连接失败 HTTP ${res.status}`)
+    }
 
     const reader = res.body.getReader()
     const decoder = new TextDecoder('utf-8')

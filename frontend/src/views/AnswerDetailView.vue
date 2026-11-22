@@ -41,18 +41,39 @@ async function load() {
 function startStream() {
   streaming.value = true
   streamText.value = ''
-  stopStream = streamEvaluation(route.params.id, evt => {
+  stopStream = streamEvaluation(route.params.id, async evt => {
     if (evt.event === 'chunk') {
       streamText.value += evt.data.text || ''
     } else if (evt.event === 'done') {
       streaming.value = false
-      load()
+      streamText.value = ''
+      await load()
     } else if (evt.event === 'error') {
-      streaming.value = false
-      // SSE 未实现时退化为轮询，联调期不至于卡死
-      startPolling()
+      await handleStreamError()
     }
   })
+}
+
+/** 中途失败：半截内容不是结果，清掉并刷新出 FAILED / 重试入口 */
+async function handleStreamError() {
+  streaming.value = false
+  streamText.value = ''
+  try {
+    await refreshAnswer()
+  } catch {
+    // 刷新失败保留原有错误提示
+  }
+  // 状态仍是 SUBMITTED 说明只是连接抖动，退化为轮询；FAILED 则不再继续
+  if (answer.value?.status === 'SUBMITTED') {
+    startPolling()
+  }
+}
+
+/** 只刷新数据，不触发重新建流，避免失败后无限重连 */
+async function refreshAnswer() {
+  const data = await getAnswer(route.params.id)
+  answer.value = data
+  evaluation.value = data.evaluation || null
 }
 
 function startPolling() {
@@ -62,9 +83,10 @@ function startPolling() {
     if (++times > 20) return clearInterval(pollTimer)
     try {
       const data = await getEvaluation(route.params.id)
-      if (data && data.evaluation) {
+      // 出评或失败都要停：失败时也要刷新，才能显示重试按钮
+      if (data && (data.status === 'FAILED' || data.evaluation)) {
         clearInterval(pollTimer)
-        load()
+        await refreshAnswer()
       }
     } catch {
       clearInterval(pollTimer)

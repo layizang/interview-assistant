@@ -14,6 +14,9 @@ import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -79,15 +82,92 @@ public class LlmClient {
     }
 
     /**
-     * 流式调用。
+     * 流式调用。请求体同 complete()，加 stream=true 和 stream_options.include_usage=true。
      *
-     * TODO 第 4 步（你写，先不用管）：
-     * 请求体同 complete()，另加 stream=true 和 stream_options.include_usage=true；
-     * 逐行读 SSE 的 data: 行，取 choices[0].delta.content 回调 onDelta；
-     * 最后一个 chunk 带 usage；完整文本拼好后返回。
+     * 用 exchange 拿原始响应流，按行读 SSE 的 data:，把 choices[0].delta.content 回调出去，
+     * 同时拼出完整文本。最后一个带 usage 的 chunk 用于统计 token。
+     *
+     * 不做重试：流已经吐出一部分再重试会造成内容重复；失败由上层记 FAILED，用户可走 4.8。
      */
     public LlmResponse stream(String systemPrompt, String userPrompt, Consumer<String> onDelta) {
-        throw new UnsupportedOperationException("TODO 第 4 步：实现 LlmClient.stream");
+        Map<String, Object> body = buildBody(systemPrompt, userPrompt, true);
+        String requestJson = JSONUtil.toJsonStr(body);
+        long start = System.currentTimeMillis();
+
+        StringBuilder content = new StringBuilder();
+        int[] tokens = new int[2];
+
+        try {
+            llmRestClient.post()
+                    .uri("/chat/completions")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.TEXT_EVENT_STREAM)
+                    .body(body)
+                    .exchange((request, response) -> {
+                        if (!response.getStatusCode().is2xxSuccessful()) {
+                            String err = response.getBody() == null
+                                    ? "" : new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
+                            throw new BizException(ErrorCode.AI_SERVICE_ERROR,
+                                    "LLM 流式调用失败 HTTP " + response.getStatusCode().value()
+                                            + "：" + truncate(err, 200));
+                        }
+                        try (BufferedReader reader = new BufferedReader(
+                                new InputStreamReader(response.getBody(), StandardCharsets.UTF_8))) {
+                            String line;
+                            while ((line = reader.readLine()) != null) {
+                                if (!line.startsWith("data:")) {
+                                    continue;
+                                }
+                                String data = line.substring(5).trim();
+                                if (data.isEmpty() || "[DONE]".equals(data)) {
+                                    continue;
+                                }
+                                handleStreamChunk(data, content, tokens, onDelta);
+                            }
+                        }
+                        return null;
+                    });
+        } catch (BizException e) {
+            throw e;
+        } catch (ResourceAccessException e) {
+            throw new BizException(ErrorCode.AI_SERVICE_ERROR, "LLM 流式调用网络异常：" + e.getMessage());
+        } catch (RestClientResponseException e) {
+            throw new BizException(ErrorCode.AI_SERVICE_ERROR,
+                    "LLM 流式调用失败 HTTP " + e.getStatusCode().value()
+                            + "：" + truncate(e.getResponseBodyAsString(), 200));
+        }
+
+        if (content.isEmpty()) {
+            throw new BizException(ErrorCode.AI_SERVICE_ERROR, "LLM 流式返回内容为空");
+        }
+        return new LlmResponse(content.toString(), requestJson, tokens[0], tokens[1],
+                System.currentTimeMillis() - start);
+    }
+
+    private void handleStreamChunk(String data, StringBuilder content, int[] tokens,
+                                   Consumer<String> onDelta) {
+        JSONObject json = JSONUtil.parseObj(data);
+
+        // 最后一条 usage chunk 的 choices 为空，必须先取 usage
+        JSONObject usage = json.getJSONObject("usage");
+        if (usage != null) {
+            tokens[0] = usage.getInt("prompt_tokens", tokens[0]);
+            tokens[1] = usage.getInt("completion_tokens", tokens[1]);
+        }
+
+        JSONArray choices = json.getJSONArray("choices");
+        if (choices == null || choices.isEmpty()) {
+            return;
+        }
+        JSONObject delta = choices.getJSONObject(0).getJSONObject("delta");
+        if (delta == null) {
+            return;
+        }
+        String piece = delta.getStr("content");
+        if (piece != null && !piece.isEmpty()) {
+            content.append(piece);
+            onDelta.accept(piece);
+        }
     }
 
     /**

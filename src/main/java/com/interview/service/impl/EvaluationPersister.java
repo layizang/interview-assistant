@@ -32,7 +32,7 @@ public class EvaluationPersister {
      * 必须在一个短事务里：两边要么都写成功，要么都回滚。
      */
     @Transactional(rollbackFor = Exception.class)
-    public void saveSuccess(Long answerId, EvaluationResult result, Long llmCallId, String rawResult) {
+    public AnswerEvaluation saveSuccess(Long answerId, EvaluationResult result, Long llmCallId, String rawResult) {
         LocalDateTime now = LocalDateTime.now();
 
         AnswerEvaluation evaluation = evaluationMapper.selectOne(
@@ -63,6 +63,7 @@ public class EvaluationPersister {
                 .set(Answer::getAiAnswer, result.getText())
                 .set(Answer::getEvaluateTime, now)
                 .eq(Answer::getId, answerId));
+        return evaluation;
     }
 
     /** 失败落库：只改状态，不动已提交的原文 */

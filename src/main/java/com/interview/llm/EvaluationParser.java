@@ -70,7 +70,6 @@ public final class EvaluationParser {
         EvaluationResult result = new EvaluationResult();
         result.setType(type);
         result.setText(text);
-        result.setChat(json.getStr("chat", ""));
         result.setDimensions(dimensions);
         result.setGaps(gaps);
         result.setNextAction(json.getStr("nextAction", ""));
