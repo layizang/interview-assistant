@@ -1,14 +1,17 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
-import { getAnswer, getEvaluation, reEvaluate, streamEvaluation } from '@/api'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { createQuestion, getAnswer, getEvaluation, reEvaluate, streamEvaluation } from '@/api'
+import { generateFollowUpQuestion } from '@/api/assistant'
 import { dimName } from '@/constants/dimensions'
 import { toast } from '@/stores/toast'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import DimensionBar from '@/components/DimensionBar.vue'
+import QuestionFormDialog from '@/components/QuestionFormDialog.vue'
 
 const route = useRoute()
+const router = useRouter()
 
 const answer = ref(null)
 const evaluation = ref(null)
@@ -104,6 +107,35 @@ async function retry() {
   }
 }
 
+const genOpen = ref(false)
+const generated = ref(null)
+const savingQuestion = ref(false)
+
+const generatedForm = computed(() => {
+  if (!generated.value) return null
+  const { tagNames, ...rest } = generated.value
+  return { ...rest, tagNames: (tagNames || []).join(',') }
+})
+
+async function followUp() {
+  generated.value = await generateFollowUpQuestion(route.params.id)
+  genOpen.value = true
+}
+
+async function saveGenerated(payload) {
+  savingQuestion.value = true
+  try {
+    const id = await createQuestion(payload)
+    genOpen.value = false
+    toast('题目已入库', 'success')
+    router.push(`/questions/${id}`)
+  } catch {
+    // axios 拦截器已提示
+  } finally {
+    savingQuestion.value = false
+  }
+}
+
 onMounted(load)
 onBeforeUnmount(() => {
   if (stopStream) stopStream()
@@ -178,7 +210,22 @@ onBeforeUnmount(() => {
           </h3>
           <div class="content-block">{{ evaluation.aiAnswer }}</div>
         </div>
+
+        <div class="card">
+          <h3>继续练</h3>
+          <p class="muted small">基于这道题、你的作答和 gaps，生成一道相关但不重复的题。</p>
+          <button class="btn primary" @click="followUp">再练一道</button>
+        </div>
       </template>
     </template>
+
+    <QuestionFormDialog
+      :open="genOpen"
+      :initial="generatedForm"
+      heading="AI 追问 · 确认题目"
+      :saving="savingQuestion"
+      @close="genOpen = false"
+      @submit="saveGenerated"
+    />
   </div>
 </template>

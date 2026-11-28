@@ -1,0 +1,269 @@
+# AI 助手 · 设计说明（第二阶段 v2）
+
+状态：**设计稿（2026-11-26 更新）**。接口定义见 `docs/api.md` 第 7 节，表结构见 `db/schema.sql` 第 9~15 节。
+
+---
+
+## 1. 目标与边界
+
+助手是「记得这个人的学习伙伴」，不是通用聊天机器人。两个入口：
+
+1. **全局聊天**：结合人格、AI 画像、历史作答片段和会话归档记忆回答
+2. **答题后追问**：基于当前题、本次作答和 gaps 出相关但不重复的题
+
+记忆按 `user_id` 共享，不按会话隔离。**会话是时间容器**：用户习惯按天/按场次开新会话，聊完手动点「归档」，把这段对话沉淀成长期记忆；没归档的对话只活在消息表里，不会被其他会话看到。
+
+明确不做（v2）：
+
+- 不做主动推送/复习提醒
+- 不做向量库；数据量在千条级，MySQL ngram 全文索引够用
+- 不做多实例；流式状态在单机内存里
+- 不做剧情式记忆和情感连续性：闲聊/情绪可以归档，但只作为背景，不进入学习集
+- 查询侧不做 function calling / 模型选库：分类在写入时已完成
+
+---
+
+## 2. 数据模型
+
+### 2.1 表
+
+| 表 | 作用 | 关键约束 |
+|---|---|---|
+| `conversation` | 会话容器 | `idx_user_last(user_id, last_message_time)`；`last_archived_message_id` 为归档水位 |
+| `message` | 聊天消息 | `role` 只有 user/assistant；`idx_conv_id(conversation_id, id)` |
+| `conversation_archive` | 归档批次 | `status` 0处理中/1成功/2失败；一次归档一行 |
+| `user_memory` | 长期记忆条目 | `category` STUDY/PERSONAL/CHAT；`FULLTEXT(content) ngram` |
+| `user_impression` | AI 画像判断 | 每条 ≤50 字；`uk(user_id, content)` 防重复 |
+| `user_ai_profile` | 用户自述人格 | 1:1，主键 `user_id`；无 `tone_mode` |
+| `user_knowledge` | 每题一条知识片段 | `uk_user_question(user_id, question_id)`；`FULLTEXT(title, summary) ngram` |
+
+### 2.2 几个决定
+
+- **会话和消息物理删除**。删会话时，消息和归档批次头在同一事务删除；`user_memory` 与 `user_impression` 保留（`conversation_id` 仅作溯源，不建外键）。
+- **assistant 消息生成成功后才插入**。失败只留用户消息，不存半截回复。
+- **assistant 消息记 `llm_call_id` 与 `prompt_version`**，方便按版本对比回复质量。
+- **人格配置独立成表**，不塞 `user`；`tone_mode` 已删除，不再有预置语气模板。
+- **知识片段带题目快照**，题目被删也不影响历史记忆；片段本身不级联删除。
+- **画像独立成表、多行**，与人格自述职责分开：人格是用户说的，画像是 AI 判断的。
+
+---
+
+## 3. 聊天链路
+
+```
+前端 POST /assistant/conversations/{id}/messages/stream
+  → 校验归属、content 1~2000 字、该会话是否已有生成中的流（409）
+  → 插入 user 消息
+  → 提交 evaluationExecutor 异步生成，接口立刻返回 SseEmitter
+  → 拼上下文（含检索）
+  → LlmClient.stream()
+  → 每个 delta：直接写 SSE chunk（本模块不经过 EvaluationStreamHub）
+  → 成功：短事务插入 assistant 消息 + 更新 conversation（title / last_message_time）→ done
+  → 失败：error 事件，不插 assistant 消息
+```
+
+- **单会话单流**：进程内 `ConcurrentHashMap<Long, Boolean>` 占位，生成结束释放；重复请求建流前 409。
+- **客户端断开不中断生成**：写 SSE 失败只记 debug，生成继续，成功后照常落库。
+- **不做晚连回放**：聊天是请求-响应，断线让用户重发即可。
+- **一次聊天只调一次 LLM（流式）**：不做查询侧工具调用，检索在服务端完成。
+- 上下文拼装和 LLM 调用都在异步线程，不占 Tomcat 线程。
+
+---
+
+## 4. 上下文拼装
+
+按「越靠后越硬」的顺序拼 system prompt：
+
+```
+① 固定规则（代码常量）
+   - 你是用户的 Java 后端学习伙伴
+   - 只依据下面的记忆和对话回答，不编造用户没做过的题
+   - 涉及评分口径时以四维和 gaps 为准
+② 人格（user_ai_profile）
+   - call_me、background、tone_extra、persona_extra，合计 ≤500 字
+   - 四项全空时不注入任何语气指令
+③ AI 画像（user_impression）
+   - 取最近 20 条，每条 ≤50 字
+   - 标注「这是你的主观印象，可能不准，不要当事实强加」
+④ 检索片段与记忆
+   - 知识片段：题目、标签、四维、gaps、nextAction
+   - 记忆条目：category 标签 + content
+   - 两类合计按 3+1+1 配额（见 5.3）
+⑤ 最近对话
+   - 最近 10 轮（20 条消息），从旧到新
+⑥ 硬约束（必须最后，不能被人格/画像覆盖）
+   - 不改变评估结论；不给用户没答过的题编造「你答错了」
+   - CHAT 类记忆只作背景，不当作学习结论
+```
+
+预算：
+
+- **最近 10 轮每次必带**，不因 token 预算被砍；单条过长可截断，但不减轮数
+- 检索条目每条截 150 字
+- 超预算时先压缩/减少检索条目（④），再压缩人格/画像（②③），**历史对话不动**
+- 总上限实现时按所用模型的上下文长度定
+
+---
+
+## 5. 长期记忆与检索
+
+### 5.1 写入
+
+**路径一：作答知识片段（自动）**
+
+- 触发：每次评估成功（首次与重新评估都算），`EvaluationServiceImpl` 落库成功后调用 `KnowledgeService.upsert`
+- 来源：题目 + 最近一次 EVALUATED 的 answer/evaluation
+- 规则拼 `summary`（v1 不调模型）：
+
+```
+题目：{title}
+标签：{tags}
+得分：tech {x} / logic {x} / depth {x} / expression {x}
+短板：{gaps 前 3 条}
+下一步：{nextAction}
+```
+
+- 覆盖写：`uk_user_question` 冲突时更新
+- 失败只记日志，不影响评估；提供可重跑的 `backfill`
+
+**路径二：会话归档记忆（手动，见第 6 节）**
+
+- 一次归档产出 N 条 `user_memory` + 若干条 `user_impression`
+- 三类记忆：`STUDY`（技术结论/题目讨论/学习方法/踩坑）、`PERSONAL`（求职目标/时间安排/习惯/背景）、`CHAT`（闲聊与情绪，原 EMOTION 并入）
+
+**路径三：画像（随归档更新）**
+
+- 模型在归档时顺带输出对用户的新判断，每条 ≤50 字，只新增不改旧
+
+### 5.2 用户能看到什么
+
+- 知识片段、记忆条目：**用户不可见**，只在后台参与检索与拼装
+- 画像条目：可见、可单条删除、可清空全部，不可编辑
+
+### 5.3 检索
+
+- 引擎：MySQL ngram 全文索引（`MATCH ... AGAINST`），不用 LIKE
+- 必须带 `user_id` 过滤
+- 每次聊天统一检索，按类目配额：
+
+| 来源 | 配额 | 说明 |
+|---|---|---|
+| `user_knowledge`（学习片段） | 3 条 | 学习主场景 |
+| `user_memory` STUDY | 3 条 | 与知识片段合计按学习类处理 |
+| `user_memory` PERSONAL | 1 条 | 背景补充 |
+| `user_memory` CHAT | 1 条 | 只作背景 |
+| `user_impression` | 常驻最近 20 条 | 不参与检索 |
+
+- 每条截 150 字；按相关度合并，带 `category` 标签
+- 出现时间/近况词（上次/之前/最近/心情/状态）时，`CHAT` 配额提高到 2
+- **零命中不退化**：不塞最近几条无关内容
+- 无关片段宁可不塞：检索不到就只用对话历史
+
+### 5.4 边界
+
+- 片段质量决定上限；gaps 比分数更有用
+- v2 再考虑 embedding + 向量检索，接口形状不变
+
+---
+
+## 6. 会话归档
+
+### 6.1 触发与增量
+
+- 用户手动点「记忆归档」，没有自动归档
+- 水位 `conversation.last_archived_message_id`：只处理水位之后的新消息；从未归档从第一条开始
+- 没有新消息或没有可归档内容：返回 400，不调模型、不建批次、水位不动
+- 推进水位用条件更新：`UPDATE conversation SET last_archived_message_id=? WHERE id=? AND last_archived_message_id=?`，0 行说明被并发推进
+
+### 6.2 异步与状态
+
+- 接口立即返回，后台线程（复用 `evaluationExecutor`）执行
+- 先插 `conversation_archive`（status=0），成功后写记忆/画像、推进水位、status=1
+- 同一会话已有 status=0 批次：再点 409
+- 失败：整体回滚，不写记忆/画像/不推水位，status=2 + `error_msg`；前端从会话列表的 `archiveStatus` 感知，按钮标红
+- 看门狗：扫 `status=0` 且超过 10 分钟的批次，标失败（复用评估看门狗思路）
+- 归档不计入每日评估限流
+
+### 6.3 模型输出
+
+一次 LLM 调用（非流式），结构化 JSON：
+
+```json
+{
+  "items": [
+    { "category": "STUDY", "content": "AQS 是 CLH 队列变体，靠 state + 双向队列实现。", "keywords": ["AQS", "CLH"] },
+    { "category": "PERSONAL", "content": "目标岗位是 Java 后端，想在秋招进大厂。", "keywords": ["求职", "Java"] },
+    { "category": "CHAT", "content": "最近生病，学习效率低。", "keywords": ["生病"] }
+  ],
+  "impressions": ["他遇到卡住的问题会先自己查，实在不行才开口问。"]
+}
+```
+
+- 不定义 `save_memory` 工具：真实 tools 的并行调用支持不确定，且有漏调/重调风险；JSON 数组整体可校验、可重试
+- `items` 落 `user_memory`；`impressions` 逐条插入 `user_impression`，冲突忽略
+- `llm_call_log.biz_type=ARCHIVE_CONVERSATION`，`biz_id=archive.id`
+
+### 6.4 删除会话
+
+- 同事务删消息 + 归档批次头
+- `user_memory`、`user_impression` 保留
+
+---
+
+## 7. 人格
+
+- 四项：`call_me`（≤32）/ `background`（≤300）/ `tone_extra`（≤200）/ `persona_extra`（≤300），合计 ≤500 字
+- **没有 `tone_mode`**：不存在「严格/耐心/中性」预置模板；四项全空时不注入任何语气指令
+- 只影响回复的 `text`（语气、称呼、鼓励方式）
+- 不影响：四维评分、gaps、统计、检索排序
+- 拼装顺序里硬约束放在人格之后，防止用户写「给我打 5 分」覆盖规则
+- **人格自述优先于 AI 画像**：冲突时以人格为准
+- 支持一键清空
+
+---
+
+## 8. 用户画像
+
+- 来源：AI 从对话中推断，不是用户自述
+- 形态：多条短判断，每条 ≤50 字；示例「他回答问题时习惯先给结论再补原因。」
+- 更新：只在归档时，随 `items` 同一次调用输出；**只新增，不改旧条目**
+- 存储：`user_impression`，`uk(user_id, content)` 防重复；物理删除
+- 读取：常驻 prompt（人格之后、检索之前），取最近 20 条
+- 管理：可见、可单条删除、可清空全部，**不可编辑**
+- 删除后 AI 下次归档可能重新写回同一条，这是已知行为
+- prompt 约束：主观印象可能有误，不当事实强加；只写可观察的沟通风格/学习习惯/情绪倾向，不写贬低性评价
+
+---
+
+## 9. 出题与追问
+
+- **只生成预览，不落库**；用户编辑后走现有 `POST /questions`
+- **聊天页出题**：完整记忆上下文（人格 + 画像 + 检索记忆 + 最近对话 + 硬约束）
+- **答题详情追问**：只带基础人格 + 题目 + 本次作答 + 四维 + gaps；**不带画像与记忆检索**
+- 都走非流式 `complete()`，要求返回 JSON（题目预览结构），解析失败直接 502
+- `llm_call_log`：`biz_type=GENERATE_QUESTION`；聊天出题 `biz_id=conversationId`，追问 `biz_id=answerId`
+
+---
+
+## 10. 调用记录
+
+| 业务 | biz_type | biz_id | 备注 |
+|---|---|---|---|
+| 聊天回复 | `CHAT` | `conversationId` | assistant 消息回填 `llm_call_id` |
+| 会话归档 | `ARCHIVE_CONVERSATION` | `archive.id` | 异步任务 |
+| 聊天出题 | `GENERATE_QUESTION` | `conversationId` | |
+| 追问出题 | `GENERATE_QUESTION` | `answerId` | |
+
+- 请求前插 `status=0`，成功后更新 1、失败更新 2，与评估链路一致
+- 聊天不做每日次数限流；归档不计入评估的每日 20 次
+
+---
+
+## 11. 待定 / v2
+
+- embedding + 向量检索
+- 长会话滚动摘要（超过 20 轮后压缩旧消息）
+- 聊天 token 用量提示
+- 生成中的消息超时兜底
+- 多实例：单流占位与 SSE 广播改用 Redis
+- 画像「删了又写回」的规避（已删除内容黑名单）

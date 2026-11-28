@@ -1,4 +1,4 @@
-# AI 面试助手 · 接口文档 v1.1
+# AI 面试助手 · 接口文档 v1.2
 
 > 第一阶段（纯 Java 后端 + 单点 AI 评估）。所有接口以此文档为准，实现时可讨论但不要偷偷改约定。
 > v1.1（2026-11-17）：删除点赞接口与 `favoriteCount`；题目不再有参考答案字段；补齐每个接口的返回内容；补上登出接口。
@@ -82,6 +82,7 @@ JWT payload：`sub` = 用户 id，`jti` = 随机 UUID，`exp` = 过期时间。
 |---|---|---|
 | 题目 `/questions` | `question.content` | 题干 |
 | 作答 `/answers` | `answer.content` | 用户作答原文 |
+| 助手 `/assistant` | `message.content` | 聊天消息正文 |
 
 - 作答模块的所有响应里，**题干正文不回传**，只给 `questionTitle`（= `question.title`），避免和作答 `content` 混淆。
 - 作答模块的 `questionId` 指向 `question.id`，`id` 一律指 `answer.id`。
@@ -722,7 +723,278 @@ data: {"message":"AI 服务超时"}
 
 ---
 
-## 7. 错误码细节
+## 7. AI 助手模块 `/assistant`
+
+### 7.0 模块约定
+
+- 全部接口需要登录；只能访问自己的会话与配置，越权返回 403。
+- **记忆按用户共享，不按会话隔离**：会话只是对话容器，检索和画像始终以 `user_id` 为维度。
+- 本模块的 `content` 指消息正文（见 0.7）。
+- 会话与消息用**物理删除**（题库/作答是逻辑删除）：删除会话时，消息与归档批次头在同一事务内删除；`user_memory`（记忆条目）与 `user_impression`（画像）保留。
+- **归档是异步的**：接口立即返回，后台生成；会话列表的 `archiveStatus` 取该会话最近一次归档批次状态，取值为 `NONE` / `PROCESSING` / `SUCCESS` / `FAILED`。
+- 记忆条目（`user_memory`）对用户不可见，用户只能管理画像条目（见 7.11~7.13）。
+- 上下文拼装、检索规则见 `docs/assistant-design.md`。
+
+### 7.1 会话列表
+
+`GET /assistant/conversations?page=1&size=20`
+
+**响应**：
+
+```json
+{
+  "code": 200,
+  "message": "ok",
+  "data": {
+    "list": [
+      {
+        "id": "12",
+        "title": "锁升级没讲透",
+        "lastMessageTime": "2026-11-24 21:30:00",
+        "archiveStatus": "SUCCESS"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "size": 20
+  }
+}
+```
+
+- 按 `last_message_time` 倒序，没有消息的会话（`null`）排最后
+- 分页规则同 0.4，`size` 默认 20
+- `archiveStatus`：取该会话最近一次归档批次的状态，从未归档为 `NONE`；前端据此给归档按钮着色，`FAILED` 标红
+
+### 7.2 新建会话
+
+`POST /assistant/conversations`
+
+无请求体。
+
+```json
+{ "code": 200, "message": "ok", "data": { "id": "13", "title": "新对话", "lastMessageTime": null } }
+```
+
+- 标题初始为「新对话」，第一条用户消息发送后自动改为该消息前 20 字
+
+### 7.3 删除会话
+
+`DELETE /assistant/conversations/{id}`
+
+- 成功 `data` 为 `null`；会话下的消息一并物理删除
+- 错误：401、403、404
+
+### 7.4 消息列表
+
+`GET /assistant/conversations/{id}/messages?page=1&size=30`
+
+```json
+{
+  "code": 200,
+  "message": "ok",
+  "data": {
+    "list": [
+      { "id": "98", "role": "assistant", "content": "从你最近 12 次评估看…", "createTime": "2026-11-24 21:31:12" },
+      { "id": "97", "role": "user", "content": "我最近哪块最弱？", "createTime": "2026-11-24 21:31:00" }
+    ],
+    "total": 2,
+    "page": 1,
+    "size": 30
+  }
+}
+```
+
+- `role`：`user` / `assistant`
+- **按 id 倒序**（page=1 是最新一页），前端展示前自行反转
+- `size` 默认 30，最大 50
+- 错误：401、403、404
+
+### 7.5 发送消息（SSE 流式）
+
+`POST /assistant/conversations/{id}/messages/stream`（`Accept: text/event-stream`）
+
+```json
+{ "content": "我最近哪块最弱？" }
+```
+
+- `content` 去空格后 1~2000 字，超出 400
+- 请求体是 JSON（`Content-Type: application/json`），响应不套统一返回体，直接推事件：
+
+```
+event: meta
+data: {"conversationId":"12","userMessageId":"97"}
+
+event: chunk
+data: {"text":"从你最近 12 次评估看…"}
+
+event: done
+data: {"assistantMessageId":"98","content":"从你最近 12 次评估看…"}
+
+event: error
+data: {"message":"AI 服务超时"}
+```
+
+| 事件 | data |
+|---|---|
+| meta | `{ conversationId, userMessageId }`，连接建立后立即推送 |
+| chunk | `{ text }`，增量正文，前端按序拼接 |
+| done | `{ assistantMessageId, content }`，完整回复已落库 |
+| error | `{ message }`，之后关闭连接；用户消息保留，助手消息不落库 |
+
+- 用户消息在开始生成前落库；助手消息在生成成功后落库，并在同一事务内更新会话标题（首条消息）与 `last_message_time`
+- **同一会话同时只允许一个生成中的流**：重复请求在建流前返回 409
+- 建立连接前的错误用 HTTP 状态码：401、403、404、409；建立后的错误（模型失败、超时）走 `error` 事件
+- 客户端断开不中断生成，生成完成后照常落库
+
+### 7.6 读取人格配置
+
+`GET /assistant/profile`
+
+```json
+{
+  "code": 200,
+  "message": "ok",
+  "data": {
+    "callMe": "",
+    "background": "",
+    "toneExtra": "",
+    "personaExtra": ""
+  }
+}
+```
+
+- 从未配置过时返回四项空串
+
+### 7.7 保存人格配置
+
+`PUT /assistant/profile`
+
+```json
+{
+  "callMe": "小陈",
+  "background": "一名想做 Java 后端开发的大学生",
+  "toneExtra": "多用反问",
+  "personaExtra": "像有几年经验的同事"
+}
+```
+
+| 字段 | 约束 |
+|---|---|
+| callMe | ≤32 字 |
+| background | ≤300 字 |
+| toneExtra | ≤200 字 |
+| personaExtra | ≤300 字 |
+
+- 四项合计 ≤500 字，超出 400
+- 全量覆盖；未传的字段按空串处理；四项全空即「无自定义人格」，助手自然发挥
+- 人格只影响助手回复的语气与称呼，不影响评估评分、gaps 与统计
+- **人格自述优先于 AI 画像**：两者冲突时以人格为准
+- 响应同 7.6
+
+### 7.8 基于会话出题
+
+`POST /assistant/questions/generate`
+
+```json
+{ "conversationId": "12" }
+```
+
+**响应**（题目预览，未入库）：
+
+```json
+{
+  "code": 200,
+  "message": "ok",
+  "data": {
+    "title": "偏向锁为什么被废弃？",
+    "content": "JDK 15 起偏向锁默认关闭…",
+    "category": "Java",
+    "difficulty": 2,
+    "tagNames": ["并发", "JVM"],
+    "source": "AI生成"
+  }
+}
+```
+
+- 只生成预览，**不落库**；用户确认后前端调 `POST /questions` 入库（见 2.3）
+- 输入：当前会话最近若干轮 + 人格 + AI 画像 + 检索到的知识片段与记忆条目
+- 调用记录写 `llm_call_log`：`biz_type=GENERATE_QUESTION`、`biz_id=conversationId`
+- 错误：401、403、404（会话不存在或不属于当前用户）、502（模型失败）
+
+### 7.9 基于作答追问出题
+
+`POST /answers/{id}/follow-up`
+
+**响应**：同 7.8 的题目预览，`source` 为 `AI追问`。
+
+- 仅 `EVALUATED` 的作答可调用，其他状态 409
+- 输入：题目、本次作答、评估四维与 gaps、基础人格配置；**不带 AI 画像与记忆检索**
+- `llm_call_log.biz_type=GENERATE_QUESTION`、`biz_id=answerId`
+- 错误：401、403、404、409、502
+
+### 7.10 归档会话
+
+`POST /assistant/conversations/{id}/archive`
+
+无请求体。
+
+```json
+{ "code": 200, "message": "ok", "data": { "archiveId": "8", "status": "PROCESSING" } }
+```
+
+- **异步**：接口立即返回，后台把**归档水位之后的新消息**交给模型分类总结，写入 `user_memory` 与 `user_impression`，成功后推进 `conversation.last_archived_message_id`
+- 只处理新消息；从未归档时从会话第一条消息开始
+- 没有新消息或没有值得归档的内容：400「没有可归档的新内容」，不调模型、不建批次
+- 同一会话已有 `PROCESSING` 批次：409
+- 失败整体回滚（不写记忆、不写画像、不推水位），批次 `status=FAILED`；前端从 7.1 的 `archiveStatus` 感知，按钮标红，可重新归档
+- 归档不计入每日评估限流
+- 错误：400、401、403、404、409
+
+### 7.11 画像列表
+
+`GET /assistant/impressions`
+
+```json
+{
+  "code": 200,
+  "message": "ok",
+  "data": {
+    "list": [
+      {
+        "id": "3",
+        "content": "他遇到问题会先自己查资料，再开口问。",
+        "createTime": "2026-11-26 15:20:00"
+      }
+    ]
+  }
+}
+```
+
+- 按 id 倒序；未生成过返回空数组
+- 条目只读，用户不能编辑；可单条删除或清空全部
+
+### 7.12 删除单条画像
+
+`DELETE /assistant/impressions/{id}`
+
+- 成功 `data` 为 `null`；物理删除
+- 删除后 AI 下次归档可能重新写回同一条（已知行为）
+- 错误：401、403、404
+
+### 7.13 清空画像
+
+`DELETE /assistant/impressions`
+
+```json
+{ "code": 200, "message": "ok", "data": { "deleted": 5 } }
+```
+
+- 物理删除当前用户全部画像条目；`deleted` 为删除条数（int）
+- 错误：401
+
+---
+
+## 8. 错误码细节
 
 | code | 典型场景 |
 |---|---|
@@ -730,15 +1002,15 @@ data: {"message":"AI 服务超时"}
 | 401 | 未带 token、token 无效或过期 |
 | 403 | 访问别人的作答、账号被禁用 |
 | 404 | 题目/作答不存在或已删除 |
-| 409 | 已提交的作答被修改、重复创建草稿冲突 |
-| 429 | AI 评估限流、SSE 并发流冲突 |
+| 409 | 已提交的作答被修改、重复创建草稿冲突、会话已有生成中的流、非 EVALUATED 作答追问 |
+| 429 | AI 评估限流 |
 | 502 | 下游模型超时/返回非 JSON |
 
 > 说明：账号被禁用返回 403（不是 401），但登录接口内部先验密码再看状态，避免无密码枚举。
 
 ---
 
-## 8. 实现顺序建议
+## 9. 实现顺序建议
 
 1. 全局：统一返回体、异常处理器、JWT 拦截器、`Long→String` 序列化
 2. 认证（register / login / logout / me）
@@ -747,3 +1019,4 @@ data: {"message":"AI 服务超时"}
 5. 收藏（先落 MySQL，W5 再上 Redis）
 6. AI 评估（W7，含 SSE）
 7. 统计（W6）
+8. AI 助手（第二阶段）：会话/消息 CRUD → 流式聊天 → 人格配置 → 知识片段与检索 → AI 出题/追问

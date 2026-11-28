@@ -21,6 +21,8 @@ function logout() {
 
     <nav v-if="auth.loggedIn">
       <RouterLink to="/">首页</RouterLink>
+      <RouterLink to="/assistant">助手</RouterLink>
+      <RouterLink to="/settings">AI 设置</RouterLink>
       <RouterLink to="/questions">题库</RouterLink>
       <RouterLink to="/answers">我的作答</RouterLink>
       <RouterLink to="/stats">统计</RouterLink>

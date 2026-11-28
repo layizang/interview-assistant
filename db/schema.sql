@@ -1,5 +1,5 @@
 -- ============================================================
---  AI 面试助手 · 第一阶段数据库设计
+--  AI 面试助手 · 数据库设计（第一阶段 + AI 助手）
 --  MySQL 8.0.34 / InnoDB / utf8mb4
 --  设计原则见同目录 design-notes.md
 --  执行方式：mysql -uroot -p < schema.sql
@@ -164,6 +164,144 @@ CREATE TABLE `user_action` (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='用户行为';
 
 -- ------------------------------------------------------------
+-- 9. AI 助手会话（第二阶段）
+--    物理删除：删会话时连同消息一起删，聊天记录不做逻辑删除
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `conversation`;
+CREATE TABLE `conversation` (
+    id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id           BIGINT UNSIGNED NOT NULL,
+    title             VARCHAR(60)     NOT NULL DEFAULT '新对话' COMMENT '首条用户消息的前20字',
+    last_message_time DATETIME(3)     NULL             COMMENT '最后一条消息时间，列表排序用',
+    last_archived_message_id BIGINT UNSIGNED NULL     COMMENT '归档水位：已归档到的最后一条消息 id',
+    create_time       DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    update_time       DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_user_last (user_id, last_message_time)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='助手会话';
+
+-- ------------------------------------------------------------
+-- 10. 助手消息
+--    assistant 消息生成成功后才插入；失败只留用户消息
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `message`;
+CREATE TABLE `message` (
+    id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    conversation_id BIGINT UNSIGNED NOT NULL,
+    user_id         BIGINT UNSIGNED NOT NULL             COMMENT '冗余，便于越权校验与按用户清理',
+    role            VARCHAR(16)     NOT NULL             COMMENT 'user / assistant',
+    content         MEDIUMTEXT      NOT NULL             COMMENT '消息正文',
+    llm_call_id     BIGINT UNSIGNED NULL                 COMMENT 'assistant 消息对应的调用记录',
+    prompt_version  VARCHAR(20)     NOT NULL DEFAULT ''  COMMENT 'assistant 消息产出所用 prompt 版本',
+    create_time     DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_conv_id (conversation_id, id),
+    KEY idx_user_time (user_id, create_time)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='助手消息';
+
+-- ------------------------------------------------------------
+-- 11. 用户 AI 人格配置（1:1，与 user 表分开）
+--     存结构化字段，不存拼好的整段 prompt
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `user_ai_profile`;
+CREATE TABLE `user_ai_profile` (
+    user_id       BIGINT UNSIGNED NOT NULL,
+    call_me       VARCHAR(32)     NOT NULL DEFAULT ''  COMMENT 'AI 对用户的称呼',
+    background    VARCHAR(300)    NOT NULL DEFAULT ''  COMMENT '用户自述/目标岗位',
+    tone_extra    VARCHAR(200)    NOT NULL DEFAULT ''  COMMENT '语气补充',
+    persona_extra VARCHAR(300)    NOT NULL DEFAULT ''  COMMENT '人设补充',
+    create_time   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    update_time   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (user_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='用户AI人格配置';
+
+-- ------------------------------------------------------------
+-- 12. 用户知识片段（RAG v1 的数据底座）
+--     每题一条，重复作答覆盖；不是向量库，检索走 SQL
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `user_knowledge`;
+CREATE TABLE `user_knowledge` (
+    id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id          BIGINT UNSIGNED NOT NULL,
+    question_id      BIGINT UNSIGNED NOT NULL,
+    source_answer_id BIGINT UNSIGNED NULL             COMMENT '产出这条片段的作答id',
+    title            VARCHAR(200)    NOT NULL DEFAULT '' COMMENT '题目快照，避免每次联表',
+    tags             JSON            NULL             COMMENT '标签名数组，检索用 JSON_CONTAINS',
+    summary          VARCHAR(1000)   NOT NULL DEFAULT '' COMMENT '规则拼装的摘要（v1）',
+    tech_level       TINYINT         NOT NULL DEFAULT 0,
+    logic_level      TINYINT         NOT NULL DEFAULT 0,
+    depth_level      TINYINT         NOT NULL DEFAULT 0,
+    expression_level TINYINT         NOT NULL DEFAULT 0,
+    gaps             TEXT            NULL             COMMENT 'JSON数组，来自最近一次评估',
+    next_action      VARCHAR(500)    NOT NULL DEFAULT '',
+    create_time      DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    update_time      DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_user_question (user_id, question_id),
+    KEY idx_user_update (user_id, update_time),
+    FULLTEXT KEY ft_title_summary (title, summary) WITH PARSER ngram
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='用户知识片段';
+
+-- ------------------------------------------------------------
 -- 可选（W4 讲全文检索时再打开，需要 ngram 分词器）
 -- ------------------------------------------------------------
 -- ALTER TABLE `question` ADD FULLTEXT KEY ft_title_content (title, content) WITH PARSER ngram;
+
+-- ------------------------------------------------------------
+-- 13. 会话归档批次（第二阶段：记忆归档）
+--     一次归档一行；status=0 处理中，成功后推进 conversation 水位
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `conversation_archive`;
+CREATE TABLE `conversation_archive` (
+    id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id         BIGINT UNSIGNED NOT NULL,
+    conversation_id BIGINT UNSIGNED NOT NULL             COMMENT '来源会话，仅溯源，不建外键',
+    from_message_id BIGINT UNSIGNED NOT NULL             COMMENT '本次归档的起始消息 id（水位之后第一条）',
+    to_message_id   BIGINT UNSIGNED NOT NULL             COMMENT '本次归档覆盖到的最后一条消息 id',
+    item_count      INT             NOT NULL DEFAULT 0   COMMENT '写入 user_memory 的条目数',
+    status          TINYINT         NOT NULL DEFAULT 0   COMMENT '0处理中 1成功 2失败',
+    error_msg       VARCHAR(500)    NOT NULL DEFAULT '',
+    llm_call_id     BIGINT UNSIGNED NULL,
+    create_time     DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    update_time     DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_conversation (conversation_id, to_message_id),
+    KEY idx_user_create (user_id, create_time),
+    KEY idx_status_create (status, create_time)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='会话归档批次';
+
+-- ------------------------------------------------------------
+-- 14. 用户长期记忆条目（归档产物，用户不可见，只参与检索）
+--     category: STUDY / PERSONAL / CHAT（情绪并入 CHAT）
+--     删会话不删记忆，conversation_id 仅溯源
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `user_memory`;
+CREATE TABLE `user_memory` (
+    id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id         BIGINT UNSIGNED NOT NULL,
+    conversation_id BIGINT UNSIGNED NOT NULL             COMMENT '来源会话，仅溯源',
+    archive_id      BIGINT UNSIGNED NOT NULL             COMMENT '所属归档批次',
+    category        VARCHAR(16)     NOT NULL             COMMENT 'STUDY / PERSONAL / CHAT',
+    content         VARCHAR(1000)   NOT NULL             COMMENT '一条可独立检索的记忆',
+    keywords        JSON            NULL                 COMMENT '关键词数组',
+    create_time     DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_user_category (user_id, category, create_time),
+    KEY idx_archive (archive_id),
+    FULLTEXT KEY ft_content (content) WITH PARSER ngram
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='用户长期记忆条目';
+
+-- ------------------------------------------------------------
+-- 15. AI 对用户的画像判断（多行、每条一句，可删不可改）
+--     与 user_ai_profile（用户自述）分开；冲突时人格优先
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `user_impression`;
+CREATE TABLE `user_impression` (
+    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id     BIGINT UNSIGNED NOT NULL,
+    content     VARCHAR(50)     NOT NULL             COMMENT '一句对用户的判断，AI 推断',
+    create_time DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_user_content (user_id, content),
+    KEY idx_user (user_id, id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='AI 对用户的画像判断';

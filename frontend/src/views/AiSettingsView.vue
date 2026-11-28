@@ -1,0 +1,180 @@
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import PageHeader from '@/components/PageHeader.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import { toast } from '@/stores/toast'
+import {
+  clearImpressions,
+  deleteImpression,
+  getAssistantProfile,
+  listImpressions,
+  saveAssistantProfile
+} from '@/api/assistant'
+
+const form = reactive({ callMe: '', background: '', toneExtra: '', personaExtra: '' })
+const saving = ref(false)
+
+const impressions = ref([])
+const impressionBusy = ref(false)
+
+const clearProfileOpen = ref(false)
+const clearImpressionsOpen = ref(false)
+
+function emptyForm() {
+  return { callMe: '', background: '', toneExtra: '', personaExtra: '' }
+}
+
+async function load() {
+  const [profile, list] = await Promise.all([getAssistantProfile(), listImpressions()])
+  Object.assign(form, emptyForm(), profile || {})
+  impressions.value = list
+}
+
+async function saveProfile() {
+  saving.value = true
+  try {
+    await saveAssistantProfile({
+      callMe: form.callMe.trim(),
+      background: form.background.trim(),
+      toneExtra: form.toneExtra.trim(),
+      personaExtra: form.personaExtra.trim()
+    })
+    toast('人格设置已保存', 'success')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function confirmClearProfile() {
+  saving.value = true
+  try {
+    await saveAssistantProfile(emptyForm())
+    Object.assign(form, emptyForm())
+    clearProfileOpen.value = false
+    toast('已清空人格设置', 'success')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function removeImpression(id) {
+  impressionBusy.value = true
+  try {
+    await deleteImpression(id)
+    impressions.value = await listImpressions()
+  } finally {
+    impressionBusy.value = false
+  }
+}
+
+async function confirmClearImpressions() {
+  impressionBusy.value = true
+  try {
+    const { deleted } = await clearImpressions()
+    impressions.value = await listImpressions()
+    clearImpressionsOpen.value = false
+    toast(`已清空 ${deleted} 条画像`, 'success')
+  } finally {
+    impressionBusy.value = false
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div>
+    <PageHeader title="AI 设置" subtitle="人格决定 AI 怎么说话，画像记录 AI 怎么看你" />
+
+    <section class="card settings-card">
+      <div class="settings-head">
+        <h3>人格设置</h3>
+        <button class="btn-mini" :disabled="saving" @click="clearProfileOpen = true">一键清空</button>
+      </div>
+      <p class="muted small">
+        只影响 AI 说话的语气和称呼，不影响四维评分、短板判定和统计结果；人格优先于 AI 画像。
+        四项合计不超过 500 字，全部留空时 AI 自然发挥。
+      </p>
+
+      <div class="form-row">
+        <label>AI 怎么称呼你
+          <input v-model="form.callMe" maxlength="32" placeholder="比如：小陈">
+        </label>
+        <label>你的背景 / 目标
+          <input v-model="form.background" maxlength="300" placeholder="一名想做 Java 后端开发的大学生">
+        </label>
+      </div>
+
+      <label>语气补充
+        <textarea
+          v-model="form.toneExtra"
+          rows="2"
+          maxlength="200"
+          placeholder="比如：多用反问，少用感叹号"
+        ></textarea>
+      </label>
+
+      <label>人设补充
+        <textarea
+          v-model="form.personaExtra"
+          rows="3"
+          maxlength="300"
+          placeholder="比如：像一个有几年经验的同事，不端着"
+        ></textarea>
+      </label>
+
+      <div class="settings-actions">
+        <button class="btn primary" :disabled="saving" @click="saveProfile">
+          {{ saving ? '保存中…' : '保存人格' }}
+        </button>
+      </div>
+    </section>
+
+    <section class="card settings-card">
+      <div class="settings-head">
+        <h3>AI 眼中的你</h3>
+        <button
+          class="btn-mini"
+          :disabled="!impressions.length || impressionBusy"
+          @click="clearImpressionsOpen = true"
+        >
+          清空全部
+        </button>
+      </div>
+      <p class="muted small">
+        AI 从对话归档里推断的印象，可能有误；只能删除，不能编辑。删除后下次归档可能重新写回。
+      </p>
+
+      <ul v-if="impressions.length" class="impression-list">
+        <li v-for="i in impressions" :key="i.id">
+          <span>{{ i.content }}</span>
+          <time class="muted small">{{ i.createTime }}</time>
+          <button class="btn-mini" :disabled="impressionBusy" @click="removeImpression(i.id)">删除</button>
+        </li>
+      </ul>
+      <p v-else class="muted small">还没有画像，完成一次对话归档后生成。</p>
+    </section>
+
+    <ConfirmDialog
+      :open="clearProfileOpen"
+      title="清空人格设置"
+      message="四项人格描述会全部清空，之后 AI 自然发挥；已归档的记忆与画像不受影响。"
+      confirm-text="清空"
+      danger
+      :loading="saving"
+      @cancel="clearProfileOpen = false"
+      @confirm="confirmClearProfile"
+    />
+
+    <ConfirmDialog
+      :open="clearImpressionsOpen"
+      title="清空 AI 画像"
+      message="AI 对你的判断会全部删除，下次归档重新积累；已归档的记忆条目不受影响。"
+      confirm-text="清空"
+      danger
+      :loading="impressionBusy"
+      @cancel="clearImpressionsOpen = false"
+      @confirm="confirmClearImpressions"
+    />
+  </div>
+</template>

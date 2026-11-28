@@ -3,6 +3,8 @@ import { auth } from '@/stores/auth'
 
 const routes = [
   { path: '/', name: 'home', component: () => import('@/views/HomeView.vue') },
+  { path: '/assistant', name: 'assistant', component: () => import('@/views/AssistantView.vue') },
+  { path: '/settings', name: 'settings', component: () => import('@/views/AiSettingsView.vue') },
   { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { public: true } },
   { path: '/questions', name: 'questions', component: () => import('@/views/QuestionsView.vue') },
   { path: '/questions/:id', name: 'question', component: () => import('@/views/QuestionDetailView.vue') },

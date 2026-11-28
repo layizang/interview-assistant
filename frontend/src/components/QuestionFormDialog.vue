@@ -4,7 +4,8 @@ import { reactive, watch } from 'vue'
 const props = defineProps({
   open: { type: Boolean, default: false },
   initial: { type: Object, default: null },
-  saving: { type: Boolean, default: false }
+  saving: { type: Boolean, default: false },
+  heading: { type: String, default: '' }
 })
 
 const emit = defineEmits(['close', 'submit'])
@@ -42,7 +43,7 @@ function submit() {
   <div v-if="open" class="modal-mask" @click.self="!saving && emit('close')">
     <form class="card modal" @submit.prevent="submit">
       <div class="modal-head">
-        <h3>{{ initial ? '编辑题目' : '新增题目' }}</h3>
+        <h3>{{ heading || (initial ? '编辑题目' : '新增题目') }}</h3>
         <button type="button" class="icon-btn" :disabled="saving" @click="emit('close')">×</button>
       </div>
 
