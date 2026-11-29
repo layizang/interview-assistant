@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.interview.mapper.MessageMapper">
+
+    <!--
+      消息列表要点：
+      1. 按 id 倒序，page=1 是最新一页；前端展示前自行反转
+      2. 只返回前端需要的四列，llm_call_id / prompt_version 不外泄
+      3. 分页交给 PaginationInnerInterceptor，SQL 里不写 LIMIT
+    -->
+    <select id="selectMessagePage" resultType="com.interview.vo.MessageItemVo">
+        SELECT m.id,
+               m.role,
+               m.content,
+               m.create_time
+        FROM message m
+        WHERE m.conversation_id = #{conversationId}
+        ORDER BY m.id DESC
+    </select>
+
+    <!-- 聊天上下文用：取最近 N 条（倒序），调用方反转成正序 -->
+    <select id="selectRecentMessages" resultType="com.interview.entity.Message">
+        SELECT id,
+               conversation_id,
+               user_id,
+               role,
+               content,
+               create_time
+        FROM message
+        WHERE conversation_id = #{conversationId}
+        ORDER BY id DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>

@@ -67,7 +67,12 @@ async function selectConversation(id) {
 }
 
 async function newConversation() {
-  const conv = await createAssistantConversation()
+  let conv
+  try {
+    conv = await createAssistantConversation()
+  } catch {
+    return
+  }
   conversations.value.unshift(conv)
   await selectConversation(conv.id)
   input.value = ''
@@ -141,7 +146,13 @@ async function confirmDelete() {
 async function send() {
   const text = input.value.trim()
   if (!text || streaming.value) return
-  if (!activeId.value) await newConversation()
+  if (!activeId.value) {
+    try {
+      await newConversation()
+    } catch {
+      return
+    }
+  }
 
   const convId = activeId.value
   input.value = ''
@@ -155,10 +166,11 @@ async function send() {
       streamText.value += evt.data.text || ''
       scrollToBottom()
     } else if (evt.event === 'done') {
+      // api.md 7.5：done 的 data 是 { assistantMessageId, content }
       messages.value.push({
-        id: `local-a-${Date.now()}`,
+        id: evt.data.assistantMessageId || `local-a-${Date.now()}`,
         role: 'assistant',
-        content: evt.data.text || streamText.value
+        content: evt.data.content || streamText.value
       })
       streaming.value = false
       streamText.value = ''
@@ -178,9 +190,13 @@ function quickAsk(text) {
 }
 
 async function generateQuestion() {
-  if (!activeId.value) await newConversation()
-  generated.value = await generateAssistantQuestion()
-  genOpen.value = true
+  try {
+    if (!activeId.value) await newConversation()
+    generated.value = await generateAssistantQuestion(activeId.value)
+    genOpen.value = true
+  } catch {
+    // 出题接口未实现或模型失败时，拦截器已提示
+  }
 }
 
 async function saveGenerated(payload) {

@@ -811,7 +811,7 @@ data: {"message":"AI 服务超时"}
 
 ### 7.5 发送消息（SSE 流式）
 
-`POST /assistant/conversations/{id}/messages/stream`（`Accept: text/event-stream`）
+`POST /assistant/conversations/{id}/messages/stream`（`Accept: text/event-stream, application/json`）
 
 ```json
 { "content": "我最近哪块最弱？" }
@@ -841,9 +841,9 @@ data: {"message":"AI 服务超时"}
 | done | `{ assistantMessageId, content }`，完整回复已落库 |
 | error | `{ message }`，之后关闭连接；用户消息保留，助手消息不落库 |
 
-- 用户消息在开始生成前落库；助手消息在生成成功后落库，并在同一事务内更新会话标题（首条消息）与 `last_message_time`
+- 用户消息在开始生成前落库；首条用户消息同时把会话标题改为其前 20 字。助手消息在生成成功后落库，并在同一事务内更新 `last_message_time`
 - **同一会话同时只允许一个生成中的流**：重复请求在建流前返回 409
-- 建立连接前的错误用 HTTP 状态码：401、403、404、409；建立后的错误（模型失败、超时）走 `error` 事件
+- 建立连接前的错误按项目统一约定返回 **HTTP 200 + JSON 业务码**（400/401/403/404/409）。请求头必须同时接受 `application/json`（`Accept: text/event-stream, application/json`），否则异常响应会因内容协商失败变成 500 空响应。建立连接后的错误（模型失败、超时）走 `error` 事件
 - 客户端断开不中断生成，生成完成后照常落库
 
 ### 7.6 读取人格配置
@@ -899,7 +899,7 @@ data: {"message":"AI 服务超时"}
 { "conversationId": "12" }
 ```
 
-**响应**（题目预览，未入库）：
+**响应**（题目预览，题目本身不落库）：
 
 ```json
 {
@@ -916,7 +916,8 @@ data: {"message":"AI 服务超时"}
 }
 ```
 
-- 只生成预览，**不落库**；用户确认后前端调 `POST /questions` 入库（见 2.3）
+- 题目本身**不落库**；用户确认后前端调 `POST /questions` 入库（见 2.3）
+- 生成成功后，在该会话插入一条助手消息摘要，如「已为你生成一道题：《偏向锁为什么被废弃？》」，使后续聊天记得出过题；刷新消息列表可见
 - 输入：当前会话最近若干轮 + 人格 + AI 画像 + 检索到的知识片段与记忆条目
 - 调用记录写 `llm_call_log`：`biz_type=GENERATE_QUESTION`、`biz_id=conversationId`
 - 错误：401、403、404（会话不存在或不属于当前用户）、502（模型失败）
@@ -963,6 +964,7 @@ data: {"message":"AI 服务超时"}
       {
         "id": "3",
         "content": "他遇到问题会先自己查资料，再开口问。",
+        "favorited": false,
         "createTime": "2026-11-26 15:20:00"
       }
     ]
@@ -971,7 +973,8 @@ data: {"message":"AI 服务超时"}
 ```
 
 - 按 id 倒序；未生成过返回空数组
-- 条目只读，用户不能编辑；可单条删除或清空全部
+- `favorited`：用户是否收藏。**收藏的画像每次聊天必带**，最多 `assistant.impression.favorite-max` 条（默认 20，按收藏时间倒序）；未收藏的每次随机带 `assistant.impression.random-count` 条（默认 5）
+- 条目只读，用户不能编辑；可收藏/取消收藏、单条删除或清空全部
 
 ### 7.12 删除单条画像
 
@@ -989,8 +992,31 @@ data: {"message":"AI 服务超时"}
 { "code": 200, "message": "ok", "data": { "deleted": 5 } }
 ```
 
-- 物理删除当前用户全部画像条目；`deleted` 为删除条数（int）
+- 物理删除当前用户全部画像条目（含收藏）；`deleted` 为删除条数（int）
 - 错误：401
+
+### 7.14 收藏画像
+
+`PUT /assistant/impressions/{id}/favorite`
+
+```json
+{ "code": 200, "message": "ok", "data": { "favorited": true } }
+```
+
+- 幂等：已收藏时直接返回成功，**不刷新收藏时间**
+- 收藏只影响聊天上下文携带，不改变画像内容
+- 错误：401、403、404
+
+### 7.15 取消收藏画像
+
+`DELETE /assistant/impressions/{id}/favorite`
+
+```json
+{ "code": 200, "message": "ok", "data": { "favorited": false } }
+```
+
+- 幂等：未收藏时也返回成功
+- 错误：401、403、404
 
 ---
 

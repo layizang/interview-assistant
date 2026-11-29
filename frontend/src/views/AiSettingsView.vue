@@ -6,9 +6,11 @@ import { toast } from '@/stores/toast'
 import {
   clearImpressions,
   deleteImpression,
+  favoriteImpression,
   getAssistantProfile,
   listImpressions,
-  saveAssistantProfile
+  saveAssistantProfile,
+  unfavoriteImpression
 } from '@/api/assistant'
 
 const form = reactive({ callMe: '', background: '', toneExtra: '', personaExtra: '' })
@@ -25,7 +27,11 @@ function emptyForm() {
 }
 
 async function load() {
-  const [profile, list] = await Promise.all([getAssistantProfile(), listImpressions()])
+  // 画像加载失败不拖累人格配置的展示
+  const [profile, list] = await Promise.all([
+    getAssistantProfile(),
+    listImpressions().catch(() => [])
+  ])
   Object.assign(form, emptyForm(), profile || {})
   impressions.value = list
 }
@@ -57,11 +63,25 @@ async function confirmClearProfile() {
   }
 }
 
+async function toggleFavorite(item) {
+  impressionBusy.value = true
+  try {
+    if (item.favorited) await unfavoriteImpression(item.id)
+    else await favoriteImpression(item.id)
+    item.favorited = !item.favorited
+    toast(item.favorited ? '已收藏，之后聊天会一直带上这条' : '已取消收藏', 'success')
+  } finally {
+    impressionBusy.value = false
+  }
+}
+
 async function removeImpression(id) {
   impressionBusy.value = true
   try {
     await deleteImpression(id)
     impressions.value = await listImpressions()
+  } catch {
+    // 画像接口未实现时由拦截器提示
   } finally {
     impressionBusy.value = false
   }
@@ -74,6 +94,8 @@ async function confirmClearImpressions() {
     impressions.value = await listImpressions()
     clearImpressionsOpen.value = false
     toast(`已清空 ${deleted} 条画像`, 'success')
+  } catch {
+    // 画像接口未实现时由拦截器提示
   } finally {
     impressionBusy.value = false
   }
@@ -142,13 +164,17 @@ onMounted(load)
         </button>
       </div>
       <p class="muted small">
-        AI 从对话归档里推断的印象，可能有误；只能删除，不能编辑。删除后下次归档可能重新写回。
+        AI 从对话归档里推断的印象，可能有误；只能删除，不能编辑。收藏的条目每次聊天都会带上（最多 20 条），
+        未收藏的每次随机带上几条。删除后下次归档可能重新写回。
       </p>
 
       <ul v-if="impressions.length" class="impression-list">
-        <li v-for="i in impressions" :key="i.id">
+        <li v-for="i in impressions" :key="i.id" :class="{ fav: i.favorited }">
           <span>{{ i.content }}</span>
           <time class="muted small">{{ i.createTime }}</time>
+          <button class="btn-mini" :disabled="impressionBusy" @click="toggleFavorite(i)">
+            {{ i.favorited ? '取消收藏' : '收藏' }}
+          </button>
           <button class="btn-mini" :disabled="impressionBusy" @click="removeImpression(i.id)">删除</button>
         </li>
       </ul>

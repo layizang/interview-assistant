@@ -24,6 +24,8 @@ public class LlmCallLog {
     public static final String BIZ_EVALUATE_ANSWER = "EVALUATE_ANSWER";
     /** 业务类型：AI 出题（寒假） */
     public static final String BIZ_GENERATE_QUESTION = "GENERATE_QUESTION";
+    /** 业务类型：助手聊天 */
+    public static final String BIZ_CHAT = "CHAT";
 
     public static final int STATUS_CALLING = 0;
     public static final int STATUS_SUCCESS = 1;

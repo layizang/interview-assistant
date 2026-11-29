@@ -653,6 +653,10 @@ input:focus, select:focus, textarea:focus {
   font-size: 13px;
 }
 .impression-list li span { flex: 1; }
+.impression-list li.fav {
+  background: #fffbf0;
+  border-color: #f0c36d;
+}
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 760px) {

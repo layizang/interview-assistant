@@ -48,6 +48,14 @@ llm:
   connect-timeout: 10s
   read-timeout: 90s
 
+# AI 助手上下文：每次聊天携带的画像条数
+assistant:
+  impression:
+    # 收藏画像每次必带，最多这么多条（按收藏时间倒序）
+    favorite-max: 20
+    # 未收藏画像每次请求随机携带条数
+    random-count: 5
+
 logging:
   level:
     com.interview: debug

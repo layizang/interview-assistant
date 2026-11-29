@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.interview.mapper.ConversationMapper">
+
+    <!--
+      会话列表要点：
+      1. 只查当前用户的会话（user_id 必须由 Service 传入，不接受前端参数）
+      2. archive_status 用相关子查询取最近一次归档批次，从未归档 COALESCE 成 'NONE'
+      3. 排序：last_message_time IS NULL 升序（0 在前）→ 有消息的在前；再按时间倒序、id 倒序保证稳定
+      4. 分页交给 PaginationInnerInterceptor，SQL 里不写 LIMIT
+    -->
+    <select id="selectConversationPage" resultType="com.interview.vo.ConversationItemVo">
+        SELECT c.id,
+               c.title,
+               c.last_message_time,
+               COALESCE((SELECT CASE ca.status
+                                    WHEN 0 THEN 'PROCESSING'
+                                    WHEN 1 THEN 'SUCCESS'
+                                    WHEN 2 THEN 'FAILED'
+                                    END
+                         FROM conversation_archive ca
+                         WHERE ca.conversation_id = c.id
+                         ORDER BY ca.id DESC
+                         LIMIT 1), 'NONE') AS archive_status
+        FROM conversation c
+        WHERE c.user_id = #{userId}
+        ORDER BY c.last_message_time IS NULL, c.last_message_time DESC, c.id DESC
+    </select>
+
+</mapper>

@@ -297,11 +297,14 @@ CREATE TABLE `user_memory` (
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `user_impression`;
 CREATE TABLE `user_impression` (
-    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    user_id     BIGINT UNSIGNED NOT NULL,
-    content     VARCHAR(50)     NOT NULL             COMMENT '一句对用户的判断，AI 推断',
-    create_time DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id       BIGINT UNSIGNED NOT NULL,
+    content       VARCHAR(50)     NOT NULL             COMMENT '一句对用户的判断，AI 推断',
+    favorite      TINYINT         NOT NULL DEFAULT 0   COMMENT '用户收藏：0 否 / 1 是',
+    favorite_time DATETIME(3)     NULL                 COMMENT '收藏时间，取消收藏时置 NULL',
+    create_time   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
     UNIQUE KEY uk_user_content (user_id, content),
-    KEY idx_user (user_id, id)
+    KEY idx_user (user_id, id),
+    KEY idx_user_fav (user_id, favorite, favorite_time)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='AI 对用户的画像判断';

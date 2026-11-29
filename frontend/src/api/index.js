@@ -7,6 +7,9 @@ const http = axios.create({
   timeout: 30000
 })
 
+/** 供 api/assistant.js 复用同一个实例（统一的 token 与错误码处理） */
+export { http }
+
 http.interceptors.request.use(config => {
   if (auth.token) {
     config.headers.Authorization = `Bearer ${auth.token}`
@@ -90,7 +93,9 @@ export function streamEvaluation(answerId, onEvent) {
     const res = await fetch(`/api/v1/answers/${answerId}/evaluation/stream`, {
       headers: {
         Authorization: `Bearer ${auth.token}`,
-        Accept: 'text/event-stream'
+        // 同时接受 JSON：建流前的业务错误由全局异常处理返回 JSON，
+        // 只写 text/event-stream 会内容协商失败变成 500 空响应
+        Accept: 'text/event-stream, application/json'
       },
       signal: controller.signal
     })

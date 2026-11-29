@@ -90,7 +90,18 @@ public class LlmClient {
      * 不做重试：流已经吐出一部分再重试会造成内容重复；失败由上层记 FAILED，用户可走 4.8。
      */
     public LlmResponse stream(String systemPrompt, String userPrompt, Consumer<String> onDelta) {
-        Map<String, Object> body = buildBody(systemPrompt, userPrompt, true);
+        return doStream(buildBody(systemPrompt, userPrompt, true), onDelta);
+    }
+
+    /**
+     * 聊天流式调用：messages 由上层拼好（system + 历史 + 当前用户消息），
+     * 不带 response_format（要自然语言而不是 JSON），temperature 稍高。
+     */
+    public LlmResponse streamChat(List<Map<String, String>> messages, Consumer<String> onDelta) {
+        return doStream(buildChatBody(messages), onDelta);
+    }
+
+    private LlmResponse doStream(Map<String, Object> body, Consumer<String> onDelta) {
         String requestJson = JSONUtil.toJsonStr(body);
         long start = System.currentTimeMillis();
 
@@ -187,6 +198,21 @@ public class LlmClient {
             // 流式默认不返回 usage，必须显式要求，否则 token 统计为 0
             body.put("stream_options", Map.of("include_usage", true));
         }
+        return body;
+    }
+
+    /**
+     * 聊天请求体。和评估的区别：不强制 JSON、温度更高、消息列表由上层给。
+     * 仍要求 include_usage，保证 llm_call_log 能记 token。
+     */
+    private Map<String, Object> buildChatBody(List<Map<String, String>> messages) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", props.getModel());
+        body.put("messages", messages);
+        body.put("temperature", 0.7);
+        body.put("max_tokens", 2000);
+        body.put("stream", true);
+        body.put("stream_options", Map.of("include_usage", true));
         return body;
     }
 
