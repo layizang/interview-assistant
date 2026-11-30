@@ -20,6 +20,7 @@ body {
   background-repeat: no-repeat;
   color: var(--text);
   font: 14px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  overflow-x: hidden;
 }
 
 /* ---------- 顶栏 ---------- */
@@ -660,21 +661,96 @@ input:focus, select:focus, textarea:focus {
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 760px) {
-  .main { padding: 0 12px; margin-top: 18px; }
-  .topbar { padding: 0 14px; gap: 12px; }
-  .topbar nav { gap: 10px; font-size: 13px; }
-  .cards-row { grid-template-columns: repeat(2, 1fr); }
+  /* 顶栏改成两行：品牌 + 用户在第一行，导航单独一行横向滚动，避免六个入口挤爆 */
+  .topbar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 8px 12px 0;
+    gap: 4px 12px;
+  }
+  .brand { flex: 1; font-size: 15px; }
+  .topbar .user { gap: 8px; font-size: 12px; }
+  .topbar .user span {
+    max-width: 92px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .topbar nav {
+    order: 3;
+    flex: 0 0 100%;
+    height: auto;
+    gap: 20px;
+    overflow-x: auto;
+    padding: 1px 0;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .topbar nav::-webkit-scrollbar { display: none; }
+  .topbar nav a {
+    padding: 8px 0 9px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  .main { padding: 0 10px; margin-top: 14px; margin-bottom: 40px; }
+  .card { padding: 14px; border-radius: 10px; }
+  .list-item.card { padding: 12px 12px 12px 14px; }
+  .card-head { flex-wrap: wrap; }
+  .title { min-width: 0; }
+  .card-actions { gap: 8px; flex-wrap: wrap; }
+  .page-header { align-items: flex-start; gap: 10px; margin-bottom: 14px; }
+  .page-heading h2 { font-size: 18px; }
+  .page-heading p { font-size: 12px; }
+  .page-actions { width: 100%; }
+  .page-actions .btn { flex: 1 1 120px; }
+
+  /* iOS 下小于 16px 的输入框聚焦会强制放大页面 */
+  input, select, textarea { font-size: 16px; }
+  .btn { padding: 10px 14px; }
+  .btn-mini { padding: 4px 2px; }
+  .toolbar > input { flex: 1 1 100%; min-width: 0; }
+  .toolbar select { flex: 1 1 calc(50% - 4px); }
+
+  .cards-row { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .card.stat { padding: 14px 12px 10px; }
+  .card.stat b { font-size: 24px; }
   .grid-2 { grid-template-columns: 1fr; }
-  .form-row { grid-template-columns: 1fr; }
-  .page-header { align-items: flex-start; }
-  .page-heading h2 { font-size: 19px; }
-  .modal, .modal-sm { width: calc(100vw - 32px); }
-  .pager { gap: 10px; }
-  .assistant-layout { grid-template-columns: 1fr; }
-  .conv-panel { max-height: 170px; }
-  .conv-list { flex-direction: row; overflow-x: auto; }
-  .conv-item { flex: 0 0 auto; max-width: 180px; }
-  .chat-panel { height: calc(100vh - 340px); min-height: 420px; }
-  .composer { flex-direction: column; align-items: stretch; }
+  .form-row { grid-template-columns: 1fr; gap: 10px; }
+  .hero h2 { font-size: 20px; }
+  .hero-actions { width: 100%; }
+  .hero-actions .btn { flex: 1 1 120px; }
+
+  .modal, .modal-sm { width: calc(100vw - 20px); padding: 16px; }
+  .modal-actions .btn { flex: 1; }
+  .pager { gap: 8px; font-size: 13px; }
+
+  .settings-card { gap: 10px; margin-bottom: 12px; }
+  .settings-head { align-items: flex-start; gap: 8px; }
+  .settings-actions { flex-wrap: wrap; gap: 8px; }
+  .settings-actions .btn { flex: 1 1 140px; }
+  .impression-list li { flex-wrap: wrap; }
+  .impression-list li time { order: 4; width: 100%; }
+
+  .assistant-layout { grid-template-columns: 1fr; gap: 10px; }
+  .conv-panel { padding: 10px; }
+  .conv-list { flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
+  .conv-item { flex: 0 0 210px; max-width: 210px; padding: 9px 10px; }
+  .conv-title { font-size: 12px; }
+  .conv-del { display: inline; }
+  .archive-btn { font-size: 11px; }
+  .chat-panel {
+    height: calc(100vh - 300px);
+    height: calc(100dvh - 300px);
+    min-height: 360px;
+  }
+  .chat-head { padding: 10px 12px; gap: 8px; flex-wrap: wrap; }
+  .chat-head .btn { padding: 6px 10px; font-size: 12px; }
+  .chat-body { padding: 12px; gap: 10px; }
+  .bubble { max-width: 88%; padding: 8px 11px; font-size: 14px; }
+  .composer { flex-direction: column; align-items: stretch; padding: 10px; gap: 8px; }
   .composer textarea { min-height: 44px; }
+  .composer .btn { width: 100%; }
+
+  .toast { max-width: calc(100vw - 32px); text-align: center; }
 }
