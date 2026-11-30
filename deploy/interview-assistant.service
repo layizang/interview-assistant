@@ -11,12 +11,8 @@ Type=simple
 User=interview
 WorkingDirectory=/opt/interview-assistant
 EnvironmentFile=/etc/interview-assistant.env
-ExecStart=/usr/bin/java \
-    -Xms256m -Xmx512m \
-    -XX:MaxMetaspaceSize=192m \
-    -XX:+UseG1GC \
-    -jar /opt/interview-assistant/interview-assistant-1.0.0.jar \
-    --spring.profiles.active=prod
+# 必须写成单行：systemd 对续行符和 Windows CRLF 都很挑
+ExecStart=/usr/bin/java -Xms256m -Xmx512m -XX:MaxMetaspaceSize=192m -XX:+UseG1GC -jar /opt/interview-assistant/interview-assistant-1.0.0.jar --spring.profiles.active=prod
 SuccessExitStatus=143
 Restart=on-failure
 RestartSec=5

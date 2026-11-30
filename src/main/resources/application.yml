@@ -68,6 +68,10 @@ logging:
 
 ---
 # 生产环境：启动时加 SPRING_PROFILES_ACTIVE=prod
+server:
+  # 只让 Nginx 在本机反代，8080 不暴露公网
+  address: 127.0.0.1
+
 spring:
   config:
     activate:

@@ -107,6 +107,8 @@ sudo chown interview:interview /etc/interview-assistant.env
 
 ```bash
 sudo cp deploy/interview-assistant.service /etc/systemd/system/
+# 从 Windows 上传时去掉 CRLF，否则 systemd 会报 Missing '='
+sudo sed -i 's/\r$//' /etc/systemd/system/interview-assistant.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now interview-assistant
 sudo systemctl status interview-assistant
