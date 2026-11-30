@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.interview.mapper.UserImpressionMapper">
+
+    <select id="selectFavorites" resultType="com.interview.entity.UserImpression">
+        SELECT id, user_id, content, favorite, favorite_time, create_time
+        FROM user_impression
+        WHERE user_id = #{userId}
+          AND favorite = 1
+        ORDER BY favorite_time DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectRandomUnfavorited" resultType="com.interview.entity.UserImpression">
+        SELECT id, user_id, content, favorite, favorite_time, create_time
+        FROM user_impression
+        WHERE user_id = #{userId}
+          AND favorite = 0
+        ORDER BY RAND()
+        LIMIT #{limit}
+    </select>
+
+</mapper>

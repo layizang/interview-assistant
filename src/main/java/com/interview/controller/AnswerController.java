@@ -5,6 +5,7 @@ import com.interview.common.Result;
 import com.interview.dto.AnswerQueryRequest;
 import com.interview.dto.AnswerSaveRequest;
 import com.interview.service.AnswerService;
+import com.interview.service.QuestionGenerateService;
 import com.interview.vo.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
@@ -16,6 +17,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequiredArgsConstructor
 public class AnswerController {
     private final AnswerService service;
+    private final QuestionGenerateService  questionGenerateService;
     @PostMapping
     public Result<AnswerDraftVo> createDraft(@RequestBody AnswerSaveRequest req){
         return Result.ok(service.create(req));
@@ -53,5 +55,9 @@ public class AnswerController {
     @GetMapping(value = "/{id}/evaluation/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(@PathVariable Long id) {
         return service.streamEvaluation(id);
+    }
+    @PostMapping("/{id}/follow-up")
+    public Result<QuestionPreviewVo> followUp(@PathVariable Long id) {
+        return Result.ok(questionGenerateService.followUp(id));
     }
 }

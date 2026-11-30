@@ -38,13 +38,13 @@ jwt:
   secret: ${JWT_SECRET:interview-assistant-dev-secret-key-change-me-1234567890}
   expire-days: 7
 
-# LLM 配置：部署者自己填 key，不许把真实 key 提交进仓库
-# 启动时若 api-key 为空会直接失败（见 LlmProperties）
+# 用户 API Key 的加密密钥：不设则回退 JWT_SECRET
+# 生产环境建议单独设置 CONFIG_SECRET；更换后已存的 key 需要用户重新填写
+config:
+  secret: ${CONFIG_SECRET:}
+
+# LLM 连接超时；Base URL / API Key / 模型由每个用户在前端设置页自己填
 llm:
-  base-url: ${LLM_BASE_URL:https://api.deepseek.com}
-  api-key: ${LLM_API_KEY:}
-  # 若 deepseek-flash 报「模型不存在」，退回 deepseek-chat
-  model: ${LLM_MODEL:deepseek-flash}
   connect-timeout: 10s
   read-timeout: 90s
 
@@ -55,6 +55,12 @@ assistant:
     favorite-max: 20
     # 未收藏画像每次请求随机携带条数
     random-count: 5
+  archive:
+    watchdog:
+      # 归档批次停在处理中超过这么多分钟，视为任务丢失并标记失败
+      stale-minutes: 10
+      fixed-delay-ms: 60000
+      initial-delay-ms: 60000
 
 logging:
   level:
@@ -66,6 +72,11 @@ spring:
   config:
     activate:
       on-profile: prod
+  datasource:
+    hikari:
+      # 2G 服务器不需要大连接池
+      maximum-pool-size: 5
+      minimum-idle: 1
 
 logging:
   level:

@@ -8,6 +8,9 @@ import com.interview.common.ErrorCode;
 import com.interview.config.LlmProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.web.client.ClientHttpRequestFactories;
+import org.springframework.boot.web.client.ClientHttpRequestFactorySettings;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
@@ -25,9 +28,8 @@ import java.util.function.Consumer;
 /**
  * OpenAI 兼容协议的 LLM 客户端。接口契约见 docs/eval-contract.md。
  *
- * 实现顺序：
- * 1. complete()：非流式，供 4.3 投递 / 4.6 轮询使用
- * 2. stream()：流式，供 4.7 SSE 使用
+ * 连接信息（baseUrl / apiKey / model）由每次调用传入，来自当前用户在设置页保存的配置；
+ * 类本身无状态，可以安全地被多个用户并发使用。
  */
 @Slf4j
 @Component
@@ -37,7 +39,6 @@ public class LlmClient {
     /** 网络错误 / 5xx 最多尝试 2 次（首次 + 重试 1 次） */
     private static final int MAX_ATTEMPTS = 2;
 
-    private final RestClient llmRestClient;
     private final LlmProperties props;
 
     /**
@@ -46,16 +47,17 @@ public class LlmClient {
      * 流程：组装 body → POST /chat/completions → 解析 choices[0].message.content 和 usage。
      * 4xx 直接失败不重试（key 错、模型不存在，重试也没用）；网络错误 / 5xx 重试 1 次。
      */
-    public LlmResponse complete(String systemPrompt, String userPrompt) {
-        Map<String, Object> body = buildBody(systemPrompt, userPrompt, false);
+    public LlmResponse complete(LlmConfig config, String systemPrompt, String userPrompt) {
+        Map<String, Object> body = buildBody(config, systemPrompt, userPrompt, false);
         String requestJson = JSONUtil.toJsonStr(body);
+        RestClient client = client(config);
 
         RuntimeException lastError = null;
         long start = System.currentTimeMillis();
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
                 // 响应先当字符串收，再自己解析：要同时拿 content 和 usage
-                String raw = llmRestClient.post()
+                String raw = client.post()
                         .uri("/chat/completions")
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body)
@@ -89,19 +91,46 @@ public class LlmClient {
      *
      * 不做重试：流已经吐出一部分再重试会造成内容重复；失败由上层记 FAILED，用户可走 4.8。
      */
-    public LlmResponse stream(String systemPrompt, String userPrompt, Consumer<String> onDelta) {
-        return doStream(buildBody(systemPrompt, userPrompt, true), onDelta);
+    public LlmResponse stream(LlmConfig config, String systemPrompt, String userPrompt,
+                              Consumer<String> onDelta) {
+        return doStream(config, buildBody(config, systemPrompt, userPrompt, true), onDelta);
     }
 
     /**
      * 聊天流式调用：messages 由上层拼好（system + 历史 + 当前用户消息），
      * 不带 response_format（要自然语言而不是 JSON），temperature 稍高。
      */
-    public LlmResponse streamChat(List<Map<String, String>> messages, Consumer<String> onDelta) {
-        return doStream(buildChatBody(messages), onDelta);
+    public LlmResponse streamChat(LlmConfig config, List<Map<String, String>> messages,
+                                  Consumer<String> onDelta) {
+        return doStream(config, buildChatBody(config, messages), onDelta);
     }
 
-    private LlmResponse doStream(Map<String, Object> body, Consumer<String> onDelta) {
+    /**
+     * 设置页「测试连接」：发一次最小请求，只验证 baseUrl / key / model 是否可用。
+     * 不解析内容，2xx 即成功；4xx/网络错误按 AI_SERVICE_ERROR 抛出，由前端展示。
+     */
+    public void ping(LlmConfig config) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", config.model());
+        body.put("messages", List.of(Map.of("role", "user", "content", "ping")));
+        body.put("max_tokens", 8);
+        try {
+            client(config).post()
+                    .uri("/chat/completions")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .body(String.class);
+        } catch (RestClientResponseException e) {
+            throw new BizException(ErrorCode.AI_SERVICE_ERROR,
+                    "连接失败 HTTP " + e.getStatusCode().value()
+                            + "：" + truncate(e.getResponseBodyAsString(), 200));
+        } catch (ResourceAccessException e) {
+            throw new BizException(ErrorCode.AI_SERVICE_ERROR, "连接失败：" + e.getMessage());
+        }
+    }
+
+    private LlmResponse doStream(LlmConfig config, Map<String, Object> body, Consumer<String> onDelta) {
         String requestJson = JSONUtil.toJsonStr(body);
         long start = System.currentTimeMillis();
 
@@ -109,7 +138,7 @@ public class LlmClient {
         int[] tokens = new int[2];
 
         try {
-            llmRestClient.post()
+            client(config).post()
                     .uri("/chat/completions")
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.TEXT_EVENT_STREAM)
@@ -155,6 +184,17 @@ public class LlmClient {
                 System.currentTimeMillis() - start);
     }
 
+    private RestClient client(LlmConfig config) {
+        ClientHttpRequestFactorySettings settings = ClientHttpRequestFactorySettings.DEFAULTS
+                .withConnectTimeout(props.getConnectTimeout())
+                .withReadTimeout(props.getReadTimeout());
+        return RestClient.builder()
+                .baseUrl(config.baseUrl())
+                .requestFactory(ClientHttpRequestFactories.get(settings))
+                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + config.apiKey())
+                .build();
+    }
+
     private void handleStreamChunk(String data, StringBuilder content, int[] tokens,
                                    Consumer<String> onDelta) {
         JSONObject json = JSONUtil.parseObj(data);
@@ -184,9 +224,10 @@ public class LlmClient {
     /**
      * 组装 OpenAI 兼容请求体。用 LinkedHashMap 是为了 request_json 落库后字段顺序稳定、方便对比。
      */
-    private Map<String, Object> buildBody(String systemPrompt, String userPrompt, boolean stream) {
+    private Map<String, Object> buildBody(LlmConfig config, String systemPrompt, String userPrompt,
+                                          boolean stream) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", props.getModel());
+        body.put("model", config.model());
         body.put("messages", List.of(
                 Map.of("role", "system", "content", systemPrompt),
                 Map.of("role", "user", "content", userPrompt)));
@@ -205,9 +246,9 @@ public class LlmClient {
      * 聊天请求体。和评估的区别：不强制 JSON、温度更高、消息列表由上层给。
      * 仍要求 include_usage，保证 llm_call_log 能记 token。
      */
-    private Map<String, Object> buildChatBody(List<Map<String, String>> messages) {
+    private Map<String, Object> buildChatBody(LlmConfig config, List<Map<String, String>> messages) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", props.getModel());
+        body.put("model", config.model());
         body.put("messages", messages);
         body.put("temperature", 0.7);
         body.put("max_tokens", 2000);

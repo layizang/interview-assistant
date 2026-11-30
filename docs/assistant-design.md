@@ -87,10 +87,10 @@
    - 未收藏的每次随机带 `assistant.impression.random-count` 条（默认 5），每次请求重新抽
    - 每条 ≤50 字
    - 标注「这是你的主观印象，可能不准，不要当事实强加」
-④ 检索片段与记忆
-   - 知识片段：题目、标签、四维、gaps、nextAction
-   - 记忆条目：category 标签 + content
-   - 两类合计按 3+1+1 配额（见 5.3）
+④ 检索记忆（只查 user_memory，不查 user_knowledge）
+   - category 标签 + content
+   - STUDY 3 / PERSONAL 1 / CHAT 1，近况词时 CHAT 提到 2（见 5.3）
+   - user_knowledge 不进聊天，只用于出题（见第 9 节）
 ⑤ 最近对话
    - 最近 10 轮（20 条消息），从旧到新
 ⑥ 硬约束（必须最后，不能被人格/画像覆盖）
@@ -121,12 +121,12 @@
 题目：{title}
 标签：{tags}
 得分：tech {x} / logic {x} / depth {x} / expression {x}
-短板：{gaps 前 3 条}
+短板：{gaps 全部，最多 5 条}
 下一步：{nextAction}
 ```
 
-- 覆盖写：`uk_user_question` 冲突时更新
-- 失败只记日志，不影响评估；提供可重跑的 `backfill`
+- 覆盖写：`uk_user_question` 冲突时更新，重新评估自然覆盖
+- 失败只记日志，不影响评估；当前未做批量 `backfill`，片段可由 answer + answer_evaluation 随时重建
 
 **路径二：会话归档记忆（手动，见第 6 节）**
 
@@ -144,17 +144,17 @@
 
 ### 5.3 检索
 
-- 引擎：MySQL ngram 全文索引（`MATCH ... AGAINST`），不用 LIKE
+- 引擎：MySQL ngram 全文索引（`MATCH ... AGAINST`）查中文；**英文技术词（Java/AQS/JVM）ngram 不会索引**，用抽取出的英文关键词做 `LIKE` 兜底，两路结果按 id 去重合并
 - 必须带 `user_id` 过滤
-- 每次聊天统一检索，按类目配额：
+- **聊天只检索 `user_memory`**；`user_knowledge` 由出题（7.8）单独检索，不进聊天上下文。按类目配额：
 
 | 来源 | 配额 | 说明 |
 |---|---|---|
-| `user_knowledge`（学习片段） | 3 条 | 学习主场景 |
-| `user_memory` STUDY | 3 条 | 与知识片段合计按学习类处理 |
+| `user_memory` STUDY | 3 条 | 学习主场景 |
 | `user_memory` PERSONAL | 1 条 | 背景补充 |
-| `user_memory` CHAT | 1 条 | 只作背景 |
-| `user_impression` | 常驻最近 20 条 | 不参与检索 |
+| `user_memory` CHAT | 1 条 | 只作背景，近况词时 2 条 |
+| `user_knowledge` | 出题时 ≤3 条 | 不参与聊天 |
+| `user_impression` | 收藏 ≤20 必带 + 随机 5 | 不走全文检索 |
 
 - 每条截 150 字；按相关度合并，带 `category` 标签
 - 出现时间/近况词（上次/之前/最近/心情/状态）时，`CHAT` 配额提高到 2
@@ -179,7 +179,7 @@
 
 ### 6.2 异步与状态
 
-- 接口立即返回，后台线程（复用 `evaluationExecutor`）执行
+- 接口立即返回，后台线程（独立 `archiveExecutor`，与评估隔离）执行
 - 先插 `conversation_archive`（status=0），成功后写记忆/画像、推进水位、status=1
 - 同一会话已有 status=0 批次：再点 409
 - 失败：整体回滚，不写记忆/画像/不推水位，status=2 + `error_msg`；前端从会话列表的 `archiveStatus` 感知，按钮标红
@@ -203,6 +203,9 @@
 
 - 不定义 `save_memory` 工具：真实 tools 的并行调用支持不确定，且有漏调/重调风险；JSON 数组整体可校验、可重试
 - `items` 落 `user_memory`；`impressions` 逐条插入 `user_impression`，冲突忽略
+- `impressions` 默认是空数组，最多 2 条：同一特征需在本批对话多轮重复出现，才允许写成判断；写具体行为，不贴人格标签
+- **少于 6 条消息（3 轮）的批次强制清空 `impressions`**，由代码兜底，不依赖模型是否听话
+- 已有判断（最近 20 条）带进 prompt，要求不要重复或换种说法重复
 - `llm_call_log.biz_type=ARCHIVE_CONVERSATION`，`biz_id=archive.id`
 
 ### 6.4 删除会话
@@ -229,6 +232,7 @@
 - 来源：AI 从对话中推断，不是用户自述
 - 形态：多条短判断，每条 ≤50 字；示例「他回答问题时习惯先给结论再补原因。」
 - 更新：只在归档时，随 `items` 同一次调用输出；**只新增，不改旧条目**
+- **克制原则**：默认不产生新判断；同一特征必须在多轮对话里重复出现才写，最多 2 条/次；少于 3 轮对话强制不写；已有判断不重复、不换说法重复
 - 存储：`user_impression`，`uk(user_id, content)` 防重复；物理删除
 - **收藏**（2026-11-29 新增）：
   - 用户可收藏/取消收藏任意一条，幂等；列 `favorite`（0/1）+ `favorite_time`，取消收藏时 `favorite_time` 置 NULL
@@ -249,7 +253,7 @@
 
 - **只生成预览，题目不落库**；用户编辑后走现有 `POST /questions`
 - 聊天出题成功后，向该会话插一条助手消息摘要（「已为你生成一道题：《…》」），让后续聊天记得出过题；摘要消息同样记 `llm_call_id`。追问没有会话维度，不插摘要
-- **聊天页出题**：完整记忆上下文（人格 + 画像 + 检索记忆 + 最近对话 + 硬约束）
+- **聊天页出题**：人格 + `user_knowledge` 检索（≤3 条，按最近几条用户消息做全文检索）+ 最近 20 条对话；**不带 AI 画像与 `user_memory`**。检索失败降级为只带人格 + 对话
 - **答题详情追问**：只带基础人格 + 题目 + 本次作答 + 四维 + gaps；**不带画像与记忆检索**
 - 都走非流式 `complete()`，要求返回 JSON（题目预览结构），解析失败直接 502
 - `llm_call_log`：`biz_type=GENERATE_QUESTION`；聊天出题 `biz_id=conversationId`，追问 `biz_id=answerId`
@@ -270,7 +274,24 @@
 
 ---
 
-## 11. 待定 / v2
+## 11. 用户 LLM 配置（BYOK，2026-11-30 反转原决策）
+
+原方案是「部署者配一个 key，不做 BYOK」；现改为**每个用户填自己的 LLM 配置**。
+
+- 表 `user_llm_config`：`user_id` 主键、`base_url`、`api_key_cipher`、`model`
+- Key 用 AES-256-GCM 加密存储，密钥由 `CONFIG_SECRET` 派生（缺省回退 `JWT_SECRET`）；
+  GET 只回掩码，日志不打印明文
+- 接口：`GET/PUT/DELETE /settings/llm`，`POST /settings/llm/test`
+- **不做部署者全局 fallback**：未配置时评估、聊天、出题、归档全部返回 400，引导去设置页
+- 异步评估按 `answer.user_id` 取配置；聊天/出题/归档按当前登录用户取
+- 每次调用把 `LlmConfig(baseUrl, apiKey, model)` 传给无状态的 `LlmClient`，不缓存、不跨用户复用
+- Base URL 由用户填写，后端会向该地址发请求；自部署场景默认信任部署者邀请的账号，不额外做 SSRF 白名单
+- **换 Base URL 必须重填 API Key**：否则账号 token 泄露后，攻击者可把地址改成自己的服务器、Key 留空，让后端把旧 Key 发过来
+- v3 的 embedding 配置按同一模式加，不塞进这张表之前先确认字段
+
+---
+
+## 12. 待定 / v2
 
 - embedding + 向量检索
 - 长会话滚动摘要（超过 20 轮后压缩旧消息）

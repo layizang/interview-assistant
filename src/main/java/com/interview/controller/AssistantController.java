@@ -5,18 +5,8 @@ import com.interview.common.Result;
 import com.interview.dto.ChatMessageRequest;
 import com.interview.dto.GenerateQuestionRequest;
 import com.interview.dto.UserAiProfileSaveRequest;
-import com.interview.service.ChatService;
-import com.interview.service.ConversationService;
-import com.interview.service.ImpressionService;
-import com.interview.service.ProfileService;
-import com.interview.service.QuestionGenerateService;
-import com.interview.vo.ConversationItemVo;
-import com.interview.vo.FavoriteVo;
-import com.interview.vo.ImpressionClearVo;
-import com.interview.vo.ImpressionListVo;
-import com.interview.vo.MessageItemVo;
-import com.interview.vo.QuestionPreviewVo;
-import com.interview.vo.UserAiProfileVo;
+import com.interview.service.*;
+import com.interview.vo.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
@@ -31,6 +21,7 @@ public class AssistantController {
     private final ChatService chatService;
     private final QuestionGenerateService questionGenerateService;
     private final ImpressionService impressionService;
+    private final ArchiveService archiveService;
     @GetMapping("/conversations")
     public Result<PageResult<ConversationItemVo>> page(
              @RequestParam(required = false) Integer page,
@@ -103,5 +94,8 @@ public class AssistantController {
     public  Result<UserAiProfileVo> updateOrInsertFile(@RequestBody UserAiProfileSaveRequest req){
         return Result.ok(profileService.setFile(req));
     }
-
+    @PostMapping("/conversations/{id}/archive")
+    public Result<ArchiveResultVo> archive(@PathVariable Long id){
+        return Result.ok(archiveService.archive(id));
+    }
 }

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.interview.mapper.UserMemoryMapper">
+
+    <select id="search" resultType="com.interview.entity.UserMemory">
+        SELECT id, user_id, conversation_id, archive_id, category, content, keywords, create_time
+        FROM user_memory
+        WHERE user_id = #{userId}
+          AND MATCH(content) AGAINST (#{query} IN NATURAL LANGUAGE MODE)
+        ORDER BY MATCH(content) AGAINST (#{query} IN NATURAL LANGUAGE MODE) DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <!-- ngram 不索引英文词，Java/AQS/JVM 这类技术词用 LIKE 兜底 -->
+    <select id="searchByKeywords" resultType="com.interview.entity.UserMemory">
+        SELECT id, user_id, conversation_id, archive_id, category, content, keywords, create_time
+        FROM user_memory
+        WHERE user_id = #{userId}
+          AND (
+            <foreach collection="keywords" item="kw" separator=" OR ">
+                content LIKE CONCAT('%', #{kw}, '%') OR keywords LIKE CONCAT('%', #{kw}, '%')
+            </foreach>
+          )
+        ORDER BY id DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>

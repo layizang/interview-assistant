@@ -1,0 +1,26 @@
+# /etc/systemd/system/interview-assistant.service
+# 2G 服务器：堆 512m，元空间 192m，G1
+# EnvironmentFile 里不要写 export，每行 KEY=VALUE
+
+[Unit]
+Description=Interview Assistant
+After=network.target mysql.service redis-server.service
+
+[Service]
+Type=simple
+User=interview
+WorkingDirectory=/opt/interview-assistant
+EnvironmentFile=/etc/interview-assistant.env
+ExecStart=/usr/bin/java \
+    -Xms256m -Xmx512m \
+    -XX:MaxMetaspaceSize=192m \
+    -XX:+UseG1GC \
+    -jar /opt/interview-assistant/interview-assistant-1.0.0.jar \
+    --spring.profiles.active=prod
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

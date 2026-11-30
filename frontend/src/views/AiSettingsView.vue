@@ -12,9 +12,21 @@ import {
   saveAssistantProfile,
   unfavoriteImpression
 } from '@/api/assistant'
+import {
+  clearLlmConfig,
+  getLlmConfig,
+  saveLlmConfig,
+  testLlmConfig
+} from '@/api/settings'
 
 const form = reactive({ callMe: '', background: '', toneExtra: '', personaExtra: '' })
 const saving = ref(false)
+
+const llm = reactive({ configured: false, baseUrl: '', model: '', apiKeyMasked: '' })
+const llmForm = reactive({ baseUrl: '', model: '', apiKey: '' })
+const llmBusy = ref(false)
+const llmTesting = ref(false)
+const clearLlmOpen = ref(false)
 
 const impressions = ref([])
 const impressionBusy = ref(false)
@@ -27,13 +39,63 @@ function emptyForm() {
 }
 
 async function load() {
-  // 画像加载失败不拖累人格配置的展示
-  const [profile, list] = await Promise.all([
+  // 画像/API 配置加载失败不拖累人格配置的展示
+  const [profile, list, llmConfig] = await Promise.all([
     getAssistantProfile(),
-    listImpressions().catch(() => [])
+    listImpressions().catch(() => []),
+    getLlmConfig().catch(() => null)
   ])
   Object.assign(form, emptyForm(), profile || {})
   impressions.value = list
+  applyLlm(llmConfig)
+}
+
+function applyLlm(config) {
+  Object.assign(llm, { configured: false, baseUrl: '', model: '', apiKeyMasked: '' }, config || {})
+  llmForm.baseUrl = llm.baseUrl || ''
+  llmForm.model = llm.model || ''
+  llmForm.apiKey = ''
+}
+
+async function saveLlm() {
+  llmBusy.value = true
+  try {
+    const data = await saveLlmConfig({
+      baseUrl: llmForm.baseUrl.trim(),
+      model: llmForm.model.trim(),
+      apiKey: llmForm.apiKey.trim()
+    })
+    applyLlm(data)
+    toast('API 配置已保存', 'success')
+  } finally {
+    llmBusy.value = false
+  }
+}
+
+async function testLlm() {
+  llmTesting.value = true
+  try {
+    await testLlmConfig({
+      baseUrl: llmForm.baseUrl.trim(),
+      model: llmForm.model.trim(),
+      apiKey: llmForm.apiKey.trim()
+    })
+    toast('连接成功，模型可用', 'success')
+  } finally {
+    llmTesting.value = false
+  }
+}
+
+async function confirmClearLlm() {
+  llmBusy.value = true
+  try {
+    await clearLlmConfig()
+    applyLlm(null)
+    clearLlmOpen.value = false
+    toast('已清除 API 配置', 'success')
+  } finally {
+    llmBusy.value = false
+  }
 }
 
 async function saveProfile() {
@@ -106,7 +168,59 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="AI 设置" subtitle="人格决定 AI 怎么说话，画像记录 AI 怎么看你" />
+    <PageHeader title="AI 设置" subtitle="API 配置、人格和画像都在这里；每个账号用自己的模型额度" />
+
+    <section class="card settings-card">
+      <div class="settings-head">
+        <h3>API 配置</h3>
+        <button
+          v-if="llm.configured"
+          class="btn-mini"
+          :disabled="llmBusy"
+          @click="clearLlmOpen = true"
+        >
+          清除配置
+        </button>
+      </div>
+      <p class="muted small">
+        每个账号填写自己的 OpenAI 兼容端点、API Key 和模型。Key 提交后 AES 加密存库，
+        页面只回显掩码，不会返回明文；清除后所有 AI 功能暂停。
+      </p>
+      <p v-if="!llm.configured" class="muted small">
+        尚未配置：答题评估、聊天、出题、归档都不能使用。
+      </p>
+      <p v-else class="muted small">
+        已配置，当前 Key：{{ llm.apiKeyMasked }}
+      </p>
+
+      <div class="form-row">
+        <label>Base URL
+          <input v-model="llmForm.baseUrl" maxlength="255" placeholder="https://api.deepseek.com">
+        </label>
+        <label>模型
+          <input v-model="llmForm.model" maxlength="100" placeholder="deepseek-flash">
+        </label>
+      </div>
+
+      <label>API Key
+        <input
+          v-model="llmForm.apiKey"
+          type="password"
+          autocomplete="new-password"
+          maxlength="512"
+          :placeholder="llm.configured ? '留空表示不修改已保存的 Key' : 'sk-...'"
+        >
+      </label>
+
+      <div class="settings-actions">
+        <button class="btn primary" :disabled="llmBusy" @click="saveLlm">
+          {{ llmBusy ? '保存中…' : '保存 API 配置' }}
+        </button>
+        <button class="btn" :disabled="llmTesting" @click="testLlm">
+          {{ llmTesting ? '测试中…' : '测试连接' }}
+        </button>
+      </div>
+    </section>
 
     <section class="card settings-card">
       <div class="settings-head">
@@ -180,6 +294,17 @@ onMounted(load)
       </ul>
       <p v-else class="muted small">还没有画像，完成一次对话归档后生成。</p>
     </section>
+
+    <ConfirmDialog
+      :open="clearLlmOpen"
+      title="清除 API 配置"
+      message="清除后答题评估、聊天、出题、归档都会不可用，直到重新填写 Base URL、API Key 和模型。"
+      confirm-text="清除"
+      danger
+      :loading="llmBusy"
+      @cancel="clearLlmOpen = false"
+      @confirm="confirmClearLlm"
+    />
 
     <ConfirmDialog
       :open="clearProfileOpen"

@@ -22,6 +22,7 @@ import com.interview.mapper.AnswerMapper;
 import com.interview.mapper.QuestionMapper;
 import com.interview.service.AnswerService;
 import com.interview.service.EvaluationService;
+import com.interview.service.UserLlmConfigService;
 import com.interview.vo.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -50,6 +51,7 @@ public class AnswerServiceImpl extends ServiceImpl<AnswerMapper,Answer> implemen
     private final QuestionMapper questionMapper;
     private final AnswerEvaluationMapper evaluationMapper;
     private final EvaluationService service;
+    private final UserLlmConfigService userLlmConfigService;
     private final StringRedisTemplate redis;
     private final EvaluationStreamHub streamHub;
     private final EvaluationVoAssembler voAssembler;
@@ -99,6 +101,8 @@ public class AnswerServiceImpl extends ServiceImpl<AnswerMapper,Answer> implemen
         if(answer.getStatus()!=AnswerStatus.DRAFT){
             return toStatusVo(answer);
         }
+        // 未配置自己的 API 时直接 400，避免提交后才评估失败
+        userLlmConfigService.require(UserContext.require());
 
         LocalDateTime submitTime = LocalDateTime.now();
         int wordCount = answer.getContent().length();
@@ -147,7 +151,8 @@ public class AnswerServiceImpl extends ServiceImpl<AnswerMapper,Answer> implemen
             throw new BizException(ErrorCode.CONFLICT, "当前状态不可重新评估");
         }
 
-        // 限流放在状态校验之后：非法请求不消耗额度
+        // 配置检查与限流都放在状态校验之后：非法请求不消耗额度
+        userLlmConfigService.require(UserContext.require());
         checkRateLimit(UserContext.require());
 
         // 乐观更新：只有 EVALUATED / FAILED 才能重置，并发下只有一个请求能改成功

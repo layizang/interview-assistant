@@ -31,4 +31,24 @@ public class AsyncConfig {
         executor.initialize();
         return executor;
     }
+
+    /**
+     * 归档专用线程池。归档是手动触发的后台慢任务，和评估隔离：
+     * 用同一个池时，两次归档能把 2 个常驻线程占满，提交的作答只能排队等评估。
+     * 1 个常驻线程足够（同一用户的归档本来就是串行的），队列 50 兜手动连点。
+     * 拒绝策略 AbortPolicy：投递方捕获 RejectedExecutionException 后把批次标 FAILED。
+     */
+    @Bean("archiveExecutor")
+    public ThreadPoolTaskExecutor archiveExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(1);
+        executor.setMaxPoolSize(2);
+        executor.setQueueCapacity(50);
+        executor.setThreadNamePrefix("archive-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(30);
+        executor.initialize();
+        return executor;
+    }
 }

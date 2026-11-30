@@ -1,13 +1,17 @@
 package com.interview.llm;
 
+import com.interview.entity.UserAiProfile;
+
 import java.util.List;
 
 /**
  * 评估 prompt。改内容必须同时升 PROMPT_VERSION，并同步 docs/eval-contract.md。
+ *
+ * v2：接入用户人格，只影响 text 的语气/称呼，不影响四维评分、gaps 和 JSON 结构。
  */
 public final class EvaluationPrompts {
 
-    public static final String PROMPT_VERSION = "v1";
+    public static final String PROMPT_VERSION = "v2";
 
     public static final String SYSTEM = """
             你是一名 Java 后端面试官，正在评估候选人对一道面试题的口头回答。
@@ -31,7 +35,23 @@ public final class EvaluationPrompts {
             如果候选人的回答已经完整、准确，如实给 5 分，不要刻意挑错。
             """;
 
+    /** 必须放在 prompt 最后，人格不能覆盖 */
+    private static final String HARD_CONSTRAINTS = """
+            【硬约束】
+            - 上面的人格设定只影响 text 的称呼、语气和鼓励方式。
+            - 四维 level、gaps、nextAction 和 JSON 结构不受人格影响，严格按本 prompt 的评分标准执行。
+            - 用户自述不是答题内容；不能因为自述里说了什么就加分或减分。
+            """;
+
     private EvaluationPrompts() {
+    }
+
+    /** 系统 prompt：评分规则 + 人格（可选）+ 硬约束（最后） */
+    public static String buildSystem(UserAiProfile profile) {
+        StringBuilder sb = new StringBuilder(SYSTEM);
+        PersonaPrompt.append(sb, profile);
+        sb.append("\n").append(HARD_CONSTRAINTS);
+        return sb.toString();
     }
 
     /** 按契约第 1 节拼 user prompt；标签为空时整段省略 */

@@ -1,7 +1,8 @@
-# AI 面试助手 · 接口文档 v1.2
+# AI 面试助手 · 接口文档 v1.3
 
 > 第一阶段（纯 Java 后端 + 单点 AI 评估）。所有接口以此文档为准，实现时可讨论但不要偷偷改约定。
 > v1.1（2026-11-17）：删除点赞接口与 `favoriteCount`；题目不再有参考答案字段；补齐每个接口的返回内容；补上登出接口。
+> v1.3（2026-11-30）：新增用户 LLM 配置（BYOK），移除部署者全局 key；未配置的用户 AI 功能返回 400。
 
 ## 0. 全局约定
 
@@ -646,6 +647,12 @@ data: {"message":"AI 服务超时"}
 - 限流：每人每天 20 次（429）
 - 错误：401、403、404、409（DRAFT / SUBMITTED 状态不可重新评估）、429
 
+### 4.9 追问出题
+
+`POST /answers/{id}/follow-up`
+
+基于已评估作答生成一道追问题目，返回题目预览（不落库）。详见 7.9。
+
 ---
 
 ## 5. 收藏模块
@@ -729,7 +736,7 @@ data: {"message":"AI 服务超时"}
 
 - 全部接口需要登录；只能访问自己的会话与配置，越权返回 403。
 - **记忆按用户共享，不按会话隔离**：会话只是对话容器，检索和画像始终以 `user_id` 为维度。
-- 本模块的 `content` 指消息正文（见 0.7）。
+- 本模块的 `content` 指消息正文（见 0.7）；例外是 7.8、7.9 的题目预览，`content` 为题干。
 - 会话与消息用**物理删除**（题库/作答是逻辑删除）：删除会话时，消息与归档批次头在同一事务内删除；`user_memory`（记忆条目）与 `user_impression`（画像）保留。
 - **归档是异步的**：接口立即返回，后台生成；会话列表的 `archiveStatus` 取该会话最近一次归档批次状态，取值为 `NONE` / `PROCESSING` / `SUCCESS` / `FAILED`。
 - 记忆条目（`user_memory`）对用户不可见，用户只能管理画像条目（见 7.11~7.13）。
@@ -845,6 +852,8 @@ data: {"message":"AI 服务超时"}
 - **同一会话同时只允许一个生成中的流**：重复请求在建流前返回 409
 - 建立连接前的错误按项目统一约定返回 **HTTP 200 + JSON 业务码**（400/401/403/404/409）。请求头必须同时接受 `application/json`（`Accept: text/event-stream, application/json`），否则异常响应会因内容协商失败变成 500 空响应。建立连接后的错误（模型失败、超时）走 `error` 事件
 - 客户端断开不中断生成，生成完成后照常落库
+- 输入上下文（每次请求现场查，不缓存）：人格配置（`user_ai_profile`）+ AI 画像（收藏的最多 20 条必带 + 未收藏的随机 5 条）+ `user_memory` 检索（STUDY 3 / PERSONAL 1 / CHAT 1，出现近况词时 CHAT 2）+ 最近 10 轮对话；**不检索 `user_knowledge`**。画像/记忆检索失败时降级为「人格 + 最近对话」，聊天不失败
+- 条数上限在 `application.yml` 的 `assistant.impression.*` 配置
 
 ### 7.6 读取人格配置
 
@@ -918,7 +927,7 @@ data: {"message":"AI 服务超时"}
 
 - 题目本身**不落库**；用户确认后前端调 `POST /questions` 入库（见 2.3）
 - 生成成功后，在该会话插入一条助手消息摘要，如「已为你生成一道题：《偏向锁为什么被废弃？》」，使后续聊天记得出过题；刷新消息列表可见
-- 输入：当前会话最近若干轮 + 人格 + AI 画像 + 检索到的知识片段与记忆条目
+- 输入：最近 20 条对话 + 人格 + `user_knowledge` 检索（最多 3 条，按最近几条用户消息做全文检索）；**不带 AI 画像与 `user_memory`**。检索失败降级为只带人格 + 对话
 - 调用记录写 `llm_call_log`：`biz_type=GENERATE_QUESTION`、`biz_id=conversationId`
 - 错误：401、403、404（会话不存在或不属于当前用户）、502（模型失败）
 
@@ -926,12 +935,16 @@ data: {"message":"AI 服务超时"}
 
 `POST /answers/{id}/follow-up`
 
+无请求体。接口挂在作答模块（`AnswerController`），说明集中写在此处，入口见 4.9。
+
 **响应**：同 7.8 的题目预览，`source` 为 `AI追问`。
 
 - 仅 `EVALUATED` 的作答可调用，其他状态 409
-- 输入：题目、本次作答、评估四维与 gaps、基础人格配置；**不带 AI 画像与记忆检索**
+- 输入：题目、本次作答、评估四维、`gaps`、`nextAction`（下一步改进）与基础人格配置；**不带 AI 画像与记忆检索**
+- 题目本身**不落库**；用户确认后前端调 `POST /questions` 入库（见 2.3）
+- 没有会话维度：不插聊天摘要，不改 `last_message_time`，不影响归档
 - `llm_call_log.biz_type=GENERATE_QUESTION`、`biz_id=answerId`
-- 错误：401、403、404、409、502
+- 错误：401、403、404（作答不存在）、409（非 EVALUATED）、502（模型失败或返回非 JSON）
 
 ### 7.10 归档会话
 
@@ -948,6 +961,8 @@ data: {"message":"AI 服务超时"}
 - 没有新消息或没有值得归档的内容：400「没有可归档的新内容」，不调模型、不建批次
 - 同一会话已有 `PROCESSING` 批次：409
 - 失败整体回滚（不写记忆、不写画像、不推水位），批次 `status=FAILED`；前端从 7.1 的 `archiveStatus` 感知，按钮标红，可重新归档
+- 停在 `PROCESSING` 超过 `assistant.archive.watchdog.stale-minutes`（默认 10 分钟）的批次由看门狗标记失败，并释放会话归档锁
+- `user_impression` 默认不新增，最多 2 条/次；少于 3 轮（6 条消息）的对话不产画像；已有判断不重复
 - 归档不计入每日评估限流
 - 错误：400、401、403、404、409
 
@@ -1020,7 +1035,71 @@ data: {"message":"AI 服务超时"}
 
 ---
 
-## 8. 错误码细节
+## 8. 用户 LLM 配置 `/settings/llm`
+
+每个账号使用自己的 OpenAI 兼容服务（Base URL / API Key / 模型）。Key 提交后 AES-GCM 加密存库，
+接口只回显掩码，任何日志都不打印明文。
+
+**未配置时，所有 AI 功能返回 400**：4.3 提交评估、4.8 重新评估、7.5 聊天、7.8 出题、7.9 追问、7.10 归档。
+部署者不再提供全局 `LLM_API_KEY`。
+
+### 8.1 读取配置
+
+`GET /settings/llm`
+
+```json
+{
+  "code": 200,
+  "message": "ok",
+  "data": {
+    "configured": true,
+    "baseUrl": "https://api.deepseek.com",
+    "model": "deepseek-flash",
+    "apiKeyMasked": "sk-****abcd"
+  }
+}
+```
+
+- 未配置时 `configured=false`，其余字段为空串
+- `apiKeyMasked` 只显示前 3 位和后 4 位；解密失败时返回「****（无法解密，请重新填写）」
+
+### 8.2 保存配置
+
+`PUT /settings/llm`
+
+```json
+{ "baseUrl": "https://api.deepseek.com", "apiKey": "sk-...", "model": "deepseek-flash" }
+```
+
+| 字段 | 约束 |
+|---|---|
+| baseUrl | 必填，`http://` 或 `https://` 开头，≤255 字，末尾 `/` 自动去掉 |
+| model | 必填，≤100 字 |
+| apiKey | 首次必填；已有配置时留空表示不修改；≤512 字 |
+
+- 响应同 8.1
+- **更换 Base URL 时必须同时填写 API Key**（防止账号 token 泄露后，把已保存的 Key 转发到攻击者控制的地址）
+- Key 用 `CONFIG_SECRET`（缺省回退 `JWT_SECRET`）派生的 AES-256-GCM 密钥加密；更换密钥后需要重新填写
+
+### 8.3 清除配置
+
+`DELETE /settings/llm`
+
+- 成功 `data` 为 `null`；清除后所有 AI 功能立即返回 400
+
+### 8.4 测试连接
+
+`POST /settings/llm/test`
+
+请求体可选，字段同 8.2；`apiKey` 留空且有已保存的 Key 时使用已保存的。
+
+- 会真实调用一次模型（`max_tokens=8`），产生少量费用
+- `apiKey` 留空时只能测试已保存的 Base URL；换地址必须重填 Key
+- 成功 `data` 为 `null`；key/端点/模型不可用时返回 502
+
+---
+
+## 9. 错误码细节
 
 | code | 典型场景 |
 |---|---|
@@ -1036,7 +1115,7 @@ data: {"message":"AI 服务超时"}
 
 ---
 
-## 9. 实现顺序建议
+## 10. 实现顺序建议
 
 1. 全局：统一返回体、异常处理器、JWT 拦截器、`Long→String` 序列化
 2. 认证（register / login / logout / me）

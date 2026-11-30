@@ -33,4 +33,20 @@
         LIMIT #{limit}
     </select>
 
+    <!-- 归档用：水位之后的新消息，正序；afterId 为空表示从头 -->
+    <select id="selectMessagesAfter" resultType="com.interview.entity.Message">
+        SELECT id,
+               conversation_id,
+               user_id,
+               role,
+               content,
+               create_time
+        FROM message
+        WHERE conversation_id = #{conversationId}
+        <if test="afterId != null">
+            AND id &gt; #{afterId}
+        </if>
+        ORDER BY id ASC
+    </select>
+
 </mapper>

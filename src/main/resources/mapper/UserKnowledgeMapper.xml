@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.interview.mapper.UserKnowledgeMapper">
+
+    <insert id="upsert" parameterType="com.interview.entity.UserKnowledge">
+        INSERT INTO user_knowledge (user_id, question_id, source_answer_id, title, tags, summary,
+                                    tech_level, logic_level, depth_level, expression_level,
+                                    gaps, next_action, create_time, update_time)
+        VALUES (#{userId}, #{questionId}, #{sourceAnswerId}, #{title}, #{tags}, #{summary},
+                #{techLevel}, #{logicLevel}, #{depthLevel}, #{expressionLevel},
+                #{gaps}, #{nextAction}, NOW(3), NOW(3))
+        ON DUPLICATE KEY UPDATE
+            source_answer_id = VALUES(source_answer_id),
+            title            = VALUES(title),
+            tags             = VALUES(tags),
+            summary          = VALUES(summary),
+            tech_level       = VALUES(tech_level),
+            logic_level      = VALUES(logic_level),
+            depth_level      = VALUES(depth_level),
+            expression_level = VALUES(expression_level),
+            gaps             = VALUES(gaps),
+            next_action      = VALUES(next_action),
+            update_time      = NOW(3)
+    </insert>
+
+    <select id="search" resultType="com.interview.entity.UserKnowledge">
+        SELECT id, user_id, question_id, source_answer_id, title, tags, summary,
+               tech_level, logic_level, depth_level, expression_level,
+               gaps, next_action, create_time, update_time
+        FROM user_knowledge
+        WHERE user_id = #{userId}
+          AND MATCH(title, summary) AGAINST (#{query} IN NATURAL LANGUAGE MODE)
+        ORDER BY MATCH(title, summary) AGAINST (#{query} IN NATURAL LANGUAGE MODE) DESC
+        LIMIT #{limit}
+    </select>
+
+    <!-- ngram 不索引英文词，Java/AQS/JVM 这类技术词用 LIKE 兜底 -->
+    <select id="searchByKeywords" resultType="com.interview.entity.UserKnowledge">
+        SELECT id, user_id, question_id, source_answer_id, title, tags, summary,
+               tech_level, logic_level, depth_level, expression_level,
+               gaps, next_action, create_time, update_time
+        FROM user_knowledge
+        WHERE user_id = #{userId}
+          AND (
+            <foreach collection="keywords" item="kw" separator=" OR ">
+                title LIKE CONCAT('%', #{kw}, '%')
+                OR summary LIKE CONCAT('%', #{kw}, '%')
+                OR tags LIKE CONCAT('%', #{kw}, '%')
+            </foreach>
+          )
+        ORDER BY update_time DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>

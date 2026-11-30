@@ -29,4 +29,13 @@ public interface MessageMapper extends BaseMapper<Message> {
      */
     List<Message> selectRecentMessages(@Param("conversationId") Long conversationId,
                                        @Param("limit") int limit);
+
+    /**
+     * 归档用：水位之后的消息，按 id 正序返回。
+     *
+     * @param afterId 上次归档水位（conversation.last_archived_message_id）；
+     *                为 null 表示从未归档，从头取
+     */
+    List<Message> selectMessagesAfter(@Param("conversationId") Long conversationId,
+                                      @Param("afterId") Long afterId);
 }

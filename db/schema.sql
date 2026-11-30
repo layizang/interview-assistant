@@ -308,3 +308,18 @@ CREATE TABLE `user_impression` (
     KEY idx_user (user_id, id),
     KEY idx_user_fav (user_id, favorite, favorite_time)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='AI 对用户的画像判断';
+
+-- ------------------------------------------------------------
+-- 16. 用户 LLM API 配置（一人一份，key 加密存储）
+--     不做部署者全局 key；未配置的用户 AI 功能返回 400
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `user_llm_config`;
+CREATE TABLE `user_llm_config` (
+    user_id        BIGINT UNSIGNED NOT NULL,
+    base_url       VARCHAR(255)    NOT NULL DEFAULT '' COMMENT 'OpenAI 兼容端点，如 https://api.deepseek.com',
+    api_key_cipher VARCHAR(1024)   NOT NULL DEFAULT '' COMMENT 'AES-GCM 加密后的 key，不存明文',
+    model          VARCHAR(100)    NOT NULL DEFAULT '' COMMENT '模型名，如 deepseek-flash',
+    create_time    DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    update_time    DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (user_id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='用户 LLM API 配置';

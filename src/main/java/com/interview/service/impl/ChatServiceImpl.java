@@ -4,19 +4,22 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.interview.auth.UserContext;
 import com.interview.common.BizException;
 import com.interview.common.ErrorCode;
-import com.interview.config.LlmProperties;
 import com.interview.entity.Conversation;
 import com.interview.entity.LlmCallLog;
 import com.interview.entity.Message;
 import com.interview.entity.UserAiProfile;
+import com.interview.entity.UserImpression;
+import com.interview.entity.UserMemory;
 import com.interview.llm.ChatPrompts;
 import com.interview.llm.LlmClient;
+import com.interview.llm.LlmConfig;
 import com.interview.llm.LlmResponse;
 import com.interview.mapper.ConversationMapper;
 import com.interview.mapper.LlmCallLogMapper;
 import com.interview.mapper.MessageMapper;
 import com.interview.mapper.UserAiProfileMapper;
 import com.interview.service.ChatService;
+import com.interview.service.UserLlmConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -52,10 +55,11 @@ public class ChatServiceImpl implements ChatService {
     private final UserAiProfileMapper userAiProfileMapper;
     private final LlmCallLogMapper llmCallLogMapper;
     private final LlmClient llmClient;
-    private final LlmProperties llmProperties;
+    private final UserLlmConfigService userLlmConfigService;
     private final ChatPersister chatPersister;
     private final ChatStreamGuard chatStreamGuard;
     private final ChatEventSender chatEventSender;
+    private final MemoryRetriever memoryRetriever;
     private final ThreadPoolTaskExecutor evaluationExecutor;
 
     @Override
@@ -73,6 +77,9 @@ public class ChatServiceImpl implements ChatService {
             throw new BizException(ErrorCode.PARAM_ERROR, "消息长度需在 1~" + MAX_CONTENT + " 字");
         }
 
+        // 建流前就确认用户配置过自己的 API，避免先落用户消息再报错
+        LlmConfig llmConfig = userLlmConfigService.require(userId);
+
         if (!chatStreamGuard.tryAcquire(conversationId)) {
             throw new BizException(ErrorCode.CONFLICT, "该会话正在生成回复，请稍后再试");
         }
@@ -85,7 +92,7 @@ public class ChatServiceImpl implements ChatService {
             emitter.onCompletion(() -> chatStreamGuard.release(conversationId));
 
             try {
-                evaluationExecutor.execute(() -> generate(conversationId, userId, emitter));
+                evaluationExecutor.execute(() -> generate(conversationId, userId, emitter, llmConfig));
             } catch (RejectedExecutionException e) {
                 // 队列满：接口还没返回，按建流前错误处理
                 throw new BizException(ErrorCode.AI_SERVICE_ERROR, "聊天队列已满，请稍后重试");
@@ -101,22 +108,35 @@ public class ChatServiceImpl implements ChatService {
     }
 
     /** 异步段：拼上下文 → 流式生成 → 落库 → done/error。 */
-    private void generate(Long conversationId, Long userId, SseEmitter emitter) {
+    private void generate(Long conversationId, Long userId, SseEmitter emitter, LlmConfig llmConfig) {
         Long logId = null;
         long start = System.currentTimeMillis();
         try {
-            // 1. 人格 + 最近 20 条（倒序查出，反转成正序；包含刚落库的当前用户消息）
+            // 1. 人格 + 画像 + 记忆检索 + 最近 20 条（倒序查出，反转成正序；含刚落库的当前消息）
             UserAiProfile profile = userAiProfileMapper.selectById(userId);
             List<Message> recent = messageMapper.selectRecentMessages(conversationId, HISTORY_LIMIT);
             Collections.reverse(recent);
-            List<Map<String, String>> messages = ChatPrompts.buildMessages(profile, recent);
+            String currentQuestion = recent.isEmpty() ? "" : recent.getLast().getContent();
+
+            // 检索失败不影响聊天：降级为「人格 + 最近对话」，记忆层整体置空
+            List<UserImpression> impressions = List.of();
+            List<UserMemory> memories = List.of();
+            try {
+                impressions = memoryRetriever.impressions(userId);
+                memories = memoryRetriever.memories(userId, currentQuestion);
+            } catch (Exception e) {
+                log.warn("画像/记忆检索失败，降级为仅人格+最近对话 userId={}", userId, e);
+            }
+
+            List<Map<String, String>> messages =
+                    ChatPrompts.buildMessages(profile, recent, impressions, memories);
 
             // 2. 先插调用记录 status=0，失败也能看到"调用中"
             LlmCallLog callLog = new LlmCallLog();
             callLog.setBizType(LlmCallLog.BIZ_CHAT);
             callLog.setBizId(conversationId);
             callLog.setUserId(userId);
-            callLog.setModel(llmProperties.getModel());
+            callLog.setModel(llmConfig.model());
             callLog.setPromptVersion(ChatPrompts.PROMPT_VERSION);
             callLog.setRequestJson("");
             callLog.setErrorMsg("");
@@ -126,7 +146,7 @@ public class ChatServiceImpl implements ChatService {
             logId = callLog.getId();
 
             // 3. 边收边推 chunk；客户端断开只影响发送，生成继续
-            LlmResponse response = llmClient.streamChat(messages,
+            LlmResponse response = llmClient.streamChat(llmConfig, messages,
                     text -> chatEventSender.sendChunk(emitter, text));
             updateLogSuccess(logId, response, System.currentTimeMillis() - start);
 

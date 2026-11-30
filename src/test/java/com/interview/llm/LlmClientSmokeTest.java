@@ -30,7 +30,13 @@ class LlmClientSmokeTest {
         String systemPrompt = "你是一个测试助手。只输出 JSON 对象，不要输出其它文字。";
         String userPrompt = "你是谁，返回 JSON：{\"ok\":true,\"msg\":\"pong\"}。只输出 JSON。";
 
-        LlmResponse resp = llmClient.complete(systemPrompt, userPrompt);
+        // 用户配置改为前端填写后，冒烟测试直接用环境变量拼一份临时配置
+        LlmConfig config = new LlmConfig(
+                System.getenv().getOrDefault("LLM_BASE_URL", "https://api.deepseek.com"),
+                System.getenv("LLM_API_KEY"),
+                System.getenv().getOrDefault("LLM_MODEL", "deepseek-flash"));
+
+        LlmResponse resp = llmClient.complete(config, systemPrompt, userPrompt);
 
         System.out.println("==== LLM smoke ====");
         System.out.println("content = " + resp.getContent());

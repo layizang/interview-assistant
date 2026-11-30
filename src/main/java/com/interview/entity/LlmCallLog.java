@@ -26,6 +26,8 @@ public class LlmCallLog {
     public static final String BIZ_GENERATE_QUESTION = "GENERATE_QUESTION";
     /** 业务类型：助手聊天 */
     public static final String BIZ_CHAT = "CHAT";
+    /** 业务类型：会话归档 */
+    public static final String BIZ_ARCHIVE_CONVERSATION = "ARCHIVE_CONVERSATION";
 
     public static final int STATUS_CALLING = 0;
     public static final int STATUS_SUCCESS = 1;
