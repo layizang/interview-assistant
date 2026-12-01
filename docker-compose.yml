@@ -36,7 +36,10 @@ services:
     restart: unless-stopped
 
   app:
-    build: .
+    build:
+      context: .
+      args:
+        MAVEN_MIRROR: ${MAVEN_MIRROR:-}
     environment:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/interview_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
       SPRING_DATASOURCE_USERNAME: interview
