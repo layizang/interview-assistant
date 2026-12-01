@@ -16,5 +16,8 @@ frontend-static/
 .env
 application-local.yml
 
+# 本地备份
+backups/
+
 # 运行日志
 logs/

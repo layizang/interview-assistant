@@ -116,11 +116,24 @@ docker-compose.yml  MySQL + Redis + App + Nginx
 
 ## 升级
 
-1. 先备份数据库：`mysqldump --single-transaction -uroot -p interview_assistant > backup.sql`
+1. 先备份数据库
 2. 按版本顺序执行 `db/migrate-*.sql`，不要重跑 `schema.sql`（会清库）
 3. 替换 jar 与前端 dist，重启服务
 
-Docker 部署同理：先备份 `mysql-data` 卷，再执行迁移，最后 `docker compose up -d --build`。
+本机部署可以用脚本，升级会自动先备份：
+
+```bash
+ENV_FILE=/etc/interview-assistant.env ./scripts/backup.sh
+ENV_FILE=/etc/interview-assistant.env ./scripts/upgrade.sh db/migrate-2026-12-01-embedding-byok.sql
+```
+
+Docker 部署：
+
+```bash
+docker compose exec -T mysql mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" interview_assistant > backup.sql
+docker compose exec -T mysql mysql -uroot -p"$MYSQL_ROOT_PASSWORD" interview_assistant < db/migrate-xxx.sql
+docker compose up -d --build
+```
 
 ## 安全说明
 
