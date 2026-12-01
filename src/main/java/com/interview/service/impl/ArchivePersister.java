@@ -48,14 +48,16 @@ public class ArchivePersister {
     public void saveSuccess(Long archiveId, Long userId, Long conversationId,
                             Long expectedWatermark, Long toMessageId,
                             Long llmCallId, ArchiveResult result,
-                            List<ImpressionMatcher.Decision> impressions) {
+                            List<ImpressionMatcher.Decision> impressions,
+                            float[][] memoryVectors, String memoryEmbeddingModel) {
         List<ArchiveResult.Item> items = result.getItems() == null
                 ? List.of() : result.getItems();
         List<ImpressionMatcher.Decision> decisions = impressions == null
                 ? List.of() : impressions;
 
-        // 1. 记忆条目：一条一行，keywords 存 JSON 数组原文
-        for (ArchiveResult.Item item : items) {
+        // 1. 记忆条目：一条一行，keywords 存 JSON 数组原文；向量对齐 items 下标
+        for (int i = 0; i < items.size(); i++) {
+            ArchiveResult.Item item = items.get(i);
             UserMemory memory = new UserMemory();
             memory.setArchiveId(archiveId);
             memory.setConversationId(conversationId);
@@ -64,6 +66,11 @@ public class ArchivePersister {
             memory.setContent(item.getContent());
             memory.setKeywords(JSONUtil.toJsonStr(
                     item.getKeywords() == null ? List.of() : item.getKeywords()));
+            if (memoryVectors != null && i < memoryVectors.length && memoryVectors[i] != null) {
+                memory.setEmbedding(JSONUtil.toJsonStr(memoryVectors[i]));
+                memory.setEmbeddingModel(memoryEmbeddingModel);
+                memory.setEmbeddingDim(memoryVectors[i].length);
+            }
             userMemoryMapper.insert(memory);
         }
 

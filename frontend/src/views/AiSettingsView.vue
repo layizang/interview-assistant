@@ -13,9 +13,13 @@ import {
   unfavoriteImpression
 } from '@/api/assistant'
 import {
+  clearEmbeddingConfig,
   clearLlmConfig,
+  getEmbeddingConfig,
   getLlmConfig,
+  saveEmbeddingConfig,
   saveLlmConfig,
+  testEmbeddingConfig,
   testLlmConfig
 } from '@/api/settings'
 
@@ -27,6 +31,12 @@ const llmForm = reactive({ baseUrl: '', model: '', apiKey: '' })
 const llmBusy = ref(false)
 const llmTesting = ref(false)
 const clearLlmOpen = ref(false)
+
+const emb = reactive({ configured: false, baseUrl: '', model: '', apiKeyMasked: '' })
+const embForm = reactive({ baseUrl: '', model: '', apiKey: '' })
+const embBusy = ref(false)
+const embTesting = ref(false)
+const clearEmbOpen = ref(false)
 
 const impressions = ref([])
 const impressionBusy = ref(false)
@@ -40,14 +50,16 @@ function emptyForm() {
 
 async function load() {
   // 画像/API 配置加载失败不拖累人格配置的展示
-  const [profile, list, llmConfig] = await Promise.all([
+  const [profile, list, llmConfig, embConfig] = await Promise.all([
     getAssistantProfile(),
     listImpressions().catch(() => []),
-    getLlmConfig().catch(() => null)
+    getLlmConfig().catch(() => null),
+    getEmbeddingConfig().catch(() => null)
   ])
   Object.assign(form, emptyForm(), profile || {})
   impressions.value = list
   applyLlm(llmConfig)
+  applyEmb(embConfig)
 }
 
 function applyLlm(config) {
@@ -95,6 +107,54 @@ async function confirmClearLlm() {
     toast('已清除 API 配置', 'success')
   } finally {
     llmBusy.value = false
+  }
+}
+
+function applyEmb(config) {
+  Object.assign(emb, { configured: false, baseUrl: '', model: '', apiKeyMasked: '' }, config || {})
+  embForm.baseUrl = emb.baseUrl || ''
+  embForm.model = emb.model || ''
+  embForm.apiKey = ''
+}
+
+async function saveEmb() {
+  embBusy.value = true
+  try {
+    const data = await saveEmbeddingConfig({
+      baseUrl: embForm.baseUrl.trim(),
+      model: embForm.model.trim(),
+      apiKey: embForm.apiKey.trim()
+    })
+    applyEmb(data)
+    toast('Embedding 配置已保存', 'success')
+  } finally {
+    embBusy.value = false
+  }
+}
+
+async function testEmb() {
+  embTesting.value = true
+  try {
+    await testEmbeddingConfig({
+      baseUrl: embForm.baseUrl.trim(),
+      model: embForm.model.trim(),
+      apiKey: embForm.apiKey.trim()
+    })
+    toast('连接成功，embedding 可用', 'success')
+  } finally {
+    embTesting.value = false
+  }
+}
+
+async function confirmClearEmb() {
+  embBusy.value = true
+  try {
+    await clearEmbeddingConfig()
+    applyEmb(null)
+    clearEmbOpen.value = false
+    toast('已清除 Embedding 配置', 'success')
+  } finally {
+    embBusy.value = false
   }
 }
 
@@ -225,6 +285,54 @@ onMounted(load)
 
     <section class="card settings-card">
       <div class="settings-head">
+        <h3>Embedding 配置（可选）</h3>
+        <button
+          v-if="emb.configured"
+          class="btn-mini"
+          :disabled="embBusy"
+          @click="clearEmbOpen = true"
+        >
+          清除配置
+        </button>
+      </div>
+      <p class="muted small">
+        只用于画像相似度匹配：判断两次归档里的判断是不是同一个特征。不填也能用，退回字符相似度。
+        DeepSeek 没有 embedding 接口，需要另填一个 OpenAI 兼容服务；Key 同样加密存库、只回显掩码。
+      </p>
+      <p v-if="!emb.configured" class="muted small">尚未配置：画像匹配使用字符相似度。</p>
+      <p v-else class="muted small">已配置，当前 Key：{{ emb.apiKeyMasked }}</p>
+
+      <div class="form-row">
+        <label>Base URL
+          <input v-model="embForm.baseUrl" maxlength="255" placeholder="https://api.siliconflow.cn/v1">
+        </label>
+        <label>模型
+          <input v-model="embForm.model" maxlength="100" placeholder="BAAI/bge-m3">
+        </label>
+      </div>
+
+      <label>API Key
+        <input
+          v-model="embForm.apiKey"
+          type="password"
+          autocomplete="new-password"
+          maxlength="512"
+          :placeholder="emb.configured ? '留空表示不修改已保存的 Key' : 'sk-...'"
+        >
+      </label>
+
+      <div class="settings-actions">
+        <button class="btn primary" :disabled="embBusy" @click="saveEmb">
+          {{ embBusy ? '保存中…' : '保存 Embedding 配置' }}
+        </button>
+        <button class="btn" :disabled="embTesting" @click="testEmb">
+          {{ embTesting ? '测试中…' : '测试连接' }}
+        </button>
+      </div>
+    </section>
+
+    <section class="card settings-card">
+      <div class="settings-head">
         <h3>人格设置</h3>
         <button class="btn-mini" :disabled="saving" @click="clearProfileOpen = true">一键清空</button>
       </div>
@@ -306,6 +414,17 @@ onMounted(load)
       :loading="llmBusy"
       @cancel="clearLlmOpen = false"
       @confirm="confirmClearLlm"
+    />
+
+    <ConfirmDialog
+      :open="clearEmbOpen"
+      title="清除 Embedding 配置"
+      message="清除后画像匹配退回字符相似度，归档不受影响；需要重新填写 Base URL、API Key 和模型才能再启用向量匹配。"
+      confirm-text="清除"
+      danger
+      :loading="embBusy"
+      @cancel="clearEmbOpen = false"
+      @confirm="confirmClearEmb"
     />
 
     <ConfirmDialog

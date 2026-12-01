@@ -3,8 +3,6 @@ package com.interview.llm;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
-import com.interview.config.EmbeddingProperties;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.web.client.ClientHttpRequestFactories;
 import org.springframework.boot.web.client.ClientHttpRequestFactorySettings;
@@ -13,6 +11,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,57 +20,52 @@ import java.util.Map;
 /**
  * OpenAI 兼容的 embedding 客户端（POST /embeddings）。
  *
- * 只做一件事：文本列表 → 向量列表。失败直接抛异常，由调用方决定降级；
- * 不在这里重试——归档是异步任务，失败退回 bigram 比拖慢归档更合适。
+ * 连接信息由每次调用传入（用户设置页保存），类本身无状态。
+ * 只做一件事：文本列表 → 向量列表。失败直接抛异常，由调用方退回 bigram。
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class EmbeddingClient {
 
-    private static final int MAX_BATCH = 64;
+    /** 兼容 bge 类服务常见的单批上限 */
+    private static final int MAX_BATCH = 32;
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(30);
 
-    private final EmbeddingProperties props;
-
-    /** 配置完整才可用；任何一项缺失都视为未启用 */
-    public boolean available() {
-        return props.isEnabled()
-                && !blank(props.getBaseUrl())
-                && !blank(props.getApiKey())
-                && !blank(props.getModel());
+    /** 三项都填了才可用 */
+    public boolean available(EmbeddingConfig config) {
+        return config != null
+                && !blank(config.baseUrl())
+                && !blank(config.apiKey())
+                && !blank(config.model());
     }
 
-    public String model() {
-        return props.getModel();
-    }
-
-    public List<float[]> embed(List<String> texts) {
+    public List<float[]> embed(EmbeddingConfig config, List<String> texts) {
         if (texts == null || texts.isEmpty()) {
             return List.of();
         }
-        if (!available()) {
+        if (!available(config)) {
             throw new IllegalStateException("embedding 未配置");
         }
-        int batch = Math.max(1, Math.min(MAX_BATCH, props.getBatchSize()));
         List<float[]> result = new ArrayList<>(texts.size());
-        for (int from = 0; from < texts.size(); from += batch) {
-            int to = Math.min(texts.size(), from + batch);
-            result.addAll(request(texts.subList(from, to)));
+        for (int from = 0; from < texts.size(); from += MAX_BATCH) {
+            int to = Math.min(texts.size(), from + MAX_BATCH);
+            result.addAll(request(config, texts.subList(from, to)));
         }
         return result;
     }
 
-    public float[] embedOne(String text) {
-        List<float[]> list = embed(List.of(text));
+    public float[] embedOne(EmbeddingConfig config, String text) {
+        List<float[]> list = embed(config, List.of(text));
         return list.isEmpty() ? null : list.get(0);
     }
 
-    private List<float[]> request(List<String> batch) {
+    private List<float[]> request(EmbeddingConfig config, List<String> batch) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", props.getModel());
+        body.put("model", config.model());
         body.put("input", batch);
 
-        String raw = client().post()
+        String raw = client(config).post()
                 .uri("/embeddings")
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body)
@@ -98,10 +92,6 @@ public class EmbeddingClient {
             for (int k = 0; k < values.size(); k++) {
                 vector[k] = values.getFloat(k);
             }
-            if (props.getDimension() > 0 && vector.length != props.getDimension()) {
-                throw new IllegalStateException("embedding 维度 " + vector.length
-                        + " 与配置的 " + props.getDimension() + " 不一致");
-            }
             vectors[index] = vector;
         }
         for (float[] v : vectors) {
@@ -112,14 +102,14 @@ public class EmbeddingClient {
         return List.of(vectors);
     }
 
-    private RestClient client() {
+    private RestClient client(EmbeddingConfig config) {
         ClientHttpRequestFactorySettings settings = ClientHttpRequestFactorySettings.DEFAULTS
-                .withConnectTimeout(props.getConnectTimeout())
-                .withReadTimeout(props.getReadTimeout());
+                .withConnectTimeout(CONNECT_TIMEOUT)
+                .withReadTimeout(READ_TIMEOUT);
         return RestClient.builder()
-                .baseUrl(props.getBaseUrl())
+                .baseUrl(config.baseUrl())
                 .requestFactory(ClientHttpRequestFactories.get(settings))
-                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + props.getApiKey())
+                .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + config.apiKey())
                 .build();
     }
 

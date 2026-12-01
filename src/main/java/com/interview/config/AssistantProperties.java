@@ -15,6 +15,18 @@ public class AssistantProperties {
 
     private Impression impression = new Impression();
 
+    private Memory memory = new Memory();
+
+    @Data
+    public static class Memory {
+
+        /** 向量检索的最低余弦相似度，低于它的记忆不带进上下文 */
+        private double minScore = 0.35;
+
+        /** 一次最多扫描多少条记忆做向量比较 */
+        private int scanLimit = 500;
+    }
+
     @Data
     public static class Impression {
 

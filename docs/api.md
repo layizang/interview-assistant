@@ -1102,6 +1102,17 @@ data: {"message":"AI 服务超时"}
 - `apiKey` 留空时只能测试已保存的 Base URL；换地址必须重填 Key
 - 成功 `data` 为 `null`；key/端点/模型不可用时返回 502
 
+### 8.5 Embedding 配置 `/settings/embedding`（可选）
+
+画像 v3 的相似度匹配用。**未配置不是错误**：归档、聊天、出题正常，
+画像匹配退回 `trait` 精确 + 字符 bigram。Key 加密与防护规则同 8.2。
+
+- `GET /settings/embedding`：响应同 8.1
+- `PUT /settings/embedding`：请求体同 8.2；只写 embedding 三列，不影响 LLM 配置
+- `DELETE /settings/embedding`：只清空 embedding 三列，LLM 配置保留
+- `POST /settings/embedding/test`：真实调用一次 `/embeddings`，成功 `data=null`，失败 502
+- 更换 Base URL 必须同时填写 API Key
+
 ---
 
 ## 9. 错误码细节

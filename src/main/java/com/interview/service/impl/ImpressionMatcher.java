@@ -7,7 +7,9 @@ import com.interview.config.AssistantProperties;
 import com.interview.entity.UserImpression;
 import com.interview.llm.ArchiveResult;
 import com.interview.llm.EmbeddingClient;
+import com.interview.llm.EmbeddingConfig;
 import com.interview.mapper.UserImpressionMapper;
+import com.interview.service.UserEmbeddingConfigService;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -43,6 +45,7 @@ public class ImpressionMatcher {
 
     private final UserImpressionMapper userImpressionMapper;
     private final EmbeddingClient embeddingClient;
+    private final UserEmbeddingConfigService userEmbeddingConfigService;
     private final AssistantProperties assistantProperties;
 
     @Data
@@ -88,7 +91,8 @@ public class ImpressionMatcher {
             }
         }
 
-        boolean useEmbedding = embeddingClient.available();
+        EmbeddingConfig embeddingConfig = userEmbeddingConfigService.find(userId);
+        boolean useEmbedding = embeddingClient.available(embeddingConfig);
         float[][] rowVectors = new float[rows.size()][];
         float[][] incomingVectors = new float[incoming.size()][];
 
@@ -97,7 +101,7 @@ public class ImpressionMatcher {
                 // 已存且模型一致的向量直接用；缺失或换过模型的只补算这些行
                 List<Integer> missing = new ArrayList<>();
                 for (int i = 0; i < rows.size(); i++) {
-                    float[] stored = sameModel(rows.get(i))
+                    float[] stored = sameModel(rows.get(i), embeddingConfig)
                             ? parseVector(rows.get(i).getEmbedding()) : null;
                     if (stored == null) {
                         missing.add(i);
@@ -109,7 +113,7 @@ public class ImpressionMatcher {
                     List<String> texts = missing.stream()
                             .map(i -> embedText(rows.get(i)))
                             .toList();
-                    List<float[]> vectors = embeddingClient.embed(texts);
+                    List<float[]> vectors = embeddingClient.embed(embeddingConfig, texts);
                     for (int k = 0; k < missing.size(); k++) {
                         rowVectors[missing.get(k)] = vectors.get(k);
                     }
@@ -117,7 +121,7 @@ public class ImpressionMatcher {
                 List<String> incomingTexts = incoming.stream()
                         .map(p -> embedText(p.getTrait(), p.getContent()))
                         .toList();
-                List<float[]> vectors = embeddingClient.embed(incomingTexts);
+                List<float[]> vectors = embeddingClient.embed(embeddingConfig, incomingTexts);
                 for (int i = 0; i < incoming.size(); i++) {
                     incomingVectors[i] = vectors.get(i);
                 }
@@ -144,7 +148,7 @@ public class ImpressionMatcher {
             decision.setContent(impression.getContent());
             if (useEmbedding && incomingVectors[i] != null) {
                 decision.setEmbedding(incomingVectors[i]);
-                decision.setEmbeddingModel(embeddingClient.model());
+                decision.setEmbeddingModel(embeddingConfig.model());
                 decision.setEmbeddingDim(incomingVectors[i].length);
             }
 
@@ -256,12 +260,12 @@ public class ImpressionMatcher {
         return best;
     }
 
-    private boolean sameModel(UserImpression row) {
+    private boolean sameModel(UserImpression row, EmbeddingConfig config) {
         if (row.getEmbedding() == null || row.getEmbedding().isBlank()) {
             return false;
         }
         String model = row.getEmbeddingModel();
-        return model != null && model.equals(embeddingClient.model());
+        return model != null && model.equals(config.model());
     }
 
     /** 库里存的是 JSON 数组；解析失败按「没有向量」处理，本次重算 */

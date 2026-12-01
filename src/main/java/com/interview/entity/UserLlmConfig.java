@@ -27,6 +27,15 @@ public class UserLlmConfig {
     /** 模型名，如 deepseek-flash */
     private String model;
 
+    /** 画像 embedding 的 OpenAI 兼容端点；为空表示未配置，匹配退回 bigram */
+    private String embeddingBaseUrl;
+
+    /** 加密后的 embedding API Key */
+    private String embeddingApiKeyCipher;
+
+    /** embedding 模型名，如 text-embedding-3-small / bge-m3 */
+    private String embeddingModel;
+
     private LocalDateTime createTime;
 
     private LocalDateTime updateTime;

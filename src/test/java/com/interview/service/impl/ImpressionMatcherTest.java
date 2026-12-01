@@ -5,6 +5,7 @@ import com.interview.entity.UserImpression;
 import com.interview.llm.ArchiveResult;
 import com.interview.llm.EmbeddingClient;
 import com.interview.mapper.UserImpressionMapper;
+import com.interview.service.UserEmbeddingConfigService;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -77,9 +78,10 @@ class ImpressionMatcherTest {
         UserImpressionMapper mapper = mock(UserImpressionMapper.class);
         when(mapper.selectList(any())).thenReturn(List.of(row));
         EmbeddingClient client = mock(EmbeddingClient.class);
-        when(client.available()).thenReturn(false);
+        UserEmbeddingConfigService embeddingConfigService = mock(UserEmbeddingConfigService.class);
 
-        ImpressionMatcher matcher = new ImpressionMatcher(mapper, client, new AssistantProperties());
+        ImpressionMatcher matcher = new ImpressionMatcher(mapper, client, embeddingConfigService,
+                new AssistantProperties());
         ArchiveResult.Impression incoming = new ArchiveResult.Impression();
         incoming.setTrait("先结论、后原因");
         incoming.setContent("他习惯先给结论");
@@ -95,9 +97,10 @@ class ImpressionMatcherTest {
         UserImpressionMapper mapper = mock(UserImpressionMapper.class);
         when(mapper.selectList(any())).thenReturn(List.of());
         EmbeddingClient client = mock(EmbeddingClient.class);
-        when(client.available()).thenReturn(false);
+        UserEmbeddingConfigService embeddingConfigService = mock(UserEmbeddingConfigService.class);
 
-        ImpressionMatcher matcher = new ImpressionMatcher(mapper, client, new AssistantProperties());
+        ImpressionMatcher matcher = new ImpressionMatcher(mapper, client, embeddingConfigService,
+                new AssistantProperties());
         ArchiveResult.Impression incoming = new ArchiveResult.Impression();
         incoming.setTrait("复习易拖延");
         incoming.setContent("他常把复习拖到晚上");

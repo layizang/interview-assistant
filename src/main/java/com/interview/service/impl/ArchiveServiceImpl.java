@@ -11,6 +11,7 @@ import com.interview.entity.*;
 import com.interview.llm.*;
 import com.interview.mapper.*;
 import com.interview.service.ArchiveService;
+import com.interview.service.UserEmbeddingConfigService;
 import com.interview.service.UserLlmConfigService;
 import com.interview.vo.ArchiveResultVo;
 import lombok.AllArgsConstructor;
@@ -49,6 +50,8 @@ public class ArchiveServiceImpl extends ServiceImpl<ConversationArchiveMapper, C
     private final ArchivePersister archivePersister;
     private final ImpressionMatcher impressionMatcher;
     private final AssistantProperties assistantProperties;
+    private final UserEmbeddingConfigService userEmbeddingConfigService;
+    private final EmbeddingClient embeddingClient;
 
     @Override
     public ArchiveResultVo archive(Long id) {
@@ -168,8 +171,26 @@ public class ArchiveServiceImpl extends ServiceImpl<ConversationArchiveMapper, C
             // 匹配要调 embedding，放在落库事务之外；落库只做短事务的累加/晋升/插入
             List<ImpressionMatcher.Decision> impressions =
                     impressionMatcher.match(userId, parse.getImpressions());
+            // 记忆条目也做向量：写入时算一次，检索时直接比较
+            float[][] itemVectors = null;
+            String itemVectorsModel = null;
+            EmbeddingConfig embeddingConfig = userEmbeddingConfigService.find(userId);
+            if (embeddingClient.available(embeddingConfig) && !parse.getItems().isEmpty()) {
+                try {
+                    List<String> texts = parse.getItems().stream()
+                            .map(item -> truncate(item.getContent(), 500))
+                            .toList();
+                    itemVectors = embeddingClient.embed(embeddingConfig, texts)
+                            .toArray(new float[0][]);
+                    itemVectorsModel = embeddingConfig.model();
+                } catch (Exception e) {
+                    log.warn("记忆向量生成失败，先落库不带向量 archiveId={}：{}",
+                            archiveId, e.getMessage());
+                }
+            }
             archivePersister.saveSuccess(archiveId, userId, conversationId,
-                    expectedWatermark, toMessageId, callLog.getId(), parse, impressions);
+                    expectedWatermark, toMessageId, callLog.getId(), parse, impressions,
+                    itemVectors, itemVectorsModel);
 
             // 批次和记忆已经提交，这一步失败不改变归档结果，只影响调用记录
             try {

@@ -284,6 +284,9 @@ CREATE TABLE `user_memory` (
     category        VARCHAR(16)     NOT NULL             COMMENT 'STUDY / PERSONAL / CHAT',
     content         VARCHAR(1000)   NOT NULL             COMMENT '一条可独立检索的记忆',
     keywords        JSON            NULL                 COMMENT '关键词数组',
+    embedding       JSON            NULL                 COMMENT '内容向量，未配置 embedding 时为空',
+    embedding_model VARCHAR(64)     NULL                 COMMENT '生成向量的模型',
+    embedding_dim   SMALLINT        NULL                 COMMENT '向量维度',
     create_time     DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
     KEY idx_user_category (user_id, category, create_time),
@@ -324,11 +327,14 @@ CREATE TABLE `user_impression` (
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `user_llm_config`;
 CREATE TABLE `user_llm_config` (
-    user_id        BIGINT UNSIGNED NOT NULL,
-    base_url       VARCHAR(255)    NOT NULL DEFAULT '' COMMENT 'OpenAI 兼容端点，如 https://api.deepseek.com',
-    api_key_cipher VARCHAR(1024)   NOT NULL DEFAULT '' COMMENT 'AES-GCM 加密后的 key，不存明文',
-    model          VARCHAR(100)    NOT NULL DEFAULT '' COMMENT '模型名，如 deepseek-flash',
-    create_time    DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    update_time    DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    user_id                 BIGINT UNSIGNED NOT NULL,
+    base_url                VARCHAR(255)    NOT NULL DEFAULT '' COMMENT 'OpenAI 兼容端点，如 https://api.deepseek.com',
+    api_key_cipher          VARCHAR(1024)   NOT NULL DEFAULT '' COMMENT 'AES-GCM 加密后的 key，不存明文',
+    model                   VARCHAR(100)    NOT NULL DEFAULT '' COMMENT '模型名，如 deepseek-flash',
+    embedding_base_url      VARCHAR(255)    NOT NULL DEFAULT '' COMMENT 'embedding 端点，空表示未配置',
+    embedding_api_key_cipher VARCHAR(1024)  NOT NULL DEFAULT '' COMMENT '加密后的 embedding key',
+    embedding_model         VARCHAR(100)    NOT NULL DEFAULT '' COMMENT 'embedding 模型名',
+    create_time             DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    update_time             DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     PRIMARY KEY (user_id)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='用户 LLM API 配置';
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='用户 LLM 与 embedding API 配置';

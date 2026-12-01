@@ -39,5 +39,14 @@ public class UserMemory {
     /** 关键词数组 JSON，如 ["AQS","CLH"] */
     private String keywords;
 
+    /** 内容向量（JSON 数组），未配置 embedding 时为空 */
+    private String embedding;
+
+    /** 生成向量的模型；换模型后旧向量不可比，按缺失处理 */
+    private String embeddingModel;
+
+    /** 向量维度 */
+    private Integer embeddingDim;
+
     private LocalDateTime createTime;
 }

@@ -133,6 +133,7 @@
 
 - 一次归档产出 N 条 `user_memory` + 若干条 `user_impression`
 - 三类记忆：`STUDY`（技术结论/题目讨论/学习方法/踩坑）、`PERSONAL`（求职目标/时间安排/习惯/背景）、`CHAT`（闲聊与情绪，原 EMOTION 并入）
+- 用户配置了 embedding 时，归档顺手给每条记忆算向量（与画像同一次用户配置）；失败只记日志，记忆照常落库，检索时再补算
 
 **路径三：画像（随归档更新）**
 
@@ -145,7 +146,8 @@
 
 ### 5.3 检索
 
-- 引擎：MySQL ngram 全文索引（`MATCH ... AGAINST`）查中文；**英文技术词（Java/AQS/JVM）ngram 不会索引**，用抽取出的英文关键词做 `LIKE` 兜底，两路结果按 id 去重合并
+- **首选向量**（2026-12-01）：用户配置了 embedding 时，扫描最近 `assistant.memory.scan-limit` 条（默认 500），按内容向量余弦取 top-k；低于 `assistant.memory.min-score`（默认 0.35）不注入。缺向量的旧记忆在检索时惰性补算并回写
+- **降级**：未配置 embedding 或调用失败时，退回 MySQL ngram 全文索引（`MATCH ... AGAINST`）查中文；**英文技术词（Java/AQS/JVM）ngram 不会索引**，用抽取出的英文关键词做 `LIKE` 兜底，两路结果按 id 去重合并
 - 必须带 `user_id` 过滤
 - **聊天只检索 `user_memory`**；`user_knowledge` 由出题（7.8）单独检索，不进聊天上下文。按类目配额：
 
@@ -165,7 +167,8 @@
 ### 5.4 边界
 
 - 片段质量决定上限；gaps 比分数更有用
-- v2 再考虑 embedding + 向量检索，接口形状不变
+- 向量检索在 Java 内线性算余弦，个人数据量（几百条）足够；上万条再考虑向量库
+- 阈值 0.35 是初始值，需按真实 embedding 模型和记忆质量校准
 
 ---
 
@@ -253,7 +256,7 @@
   - 未收藏的：`ORDER BY RAND()` 取 `random-count` 条（默认 5），**每次请求重新随机**
   - 两者合计最多约 25 条、1250 字；超 token 预算时先减随机条目
 - 配置：`assistant.impression.confirm-count / embedding-threshold / bigram-threshold / match-candidates / favorite-max / random-count`，部署者调整，不加前端设置页
-- embedding（部署者级，不做 BYOK）：`embedding.enabled/base-url/api-key/model/dimension`，OpenAI 兼容 `/embeddings`，批量 32 条；DeepSeek 无 embedding 接口，需要另配服务（通义/OpenAI/SiliconFlow/本地 Ollama）；关闭时自动退回 bigram
+- embedding（用户 BYOK，2026-12-01 改）：设置页 `/settings/embedding` 填自己的 Base URL / API Key / 模型，存 `user_llm_config.embedding_*`，Key 同样 AES-GCM 加密、只回显掩码；OpenAI 兼容 `/embeddings`，批量 32 条；DeepSeek 无 embedding 接口，需要另配服务（通义/OpenAI/SiliconFlow/本地 Ollama）；未配置时自动退回 bigram，归档不受影响
 - 管理：可见、可收藏/取消收藏、可单条删除、可清空全部，**不可编辑**
 - 删除（含清空）对收藏条目同样生效；删除后 AI 下次归档可能重新写回同一条，这是已知行为
 - prompt 约束：主观印象可能有误，不当事实强加；只写可观察的沟通风格/学习习惯/情绪倾向，不写贬低性评价
@@ -298,7 +301,7 @@
 - 每次调用把 `LlmConfig(baseUrl, apiKey, model)` 传给无状态的 `LlmClient`，不缓存、不跨用户复用
 - Base URL 由用户填写，后端会向该地址发请求；自部署场景默认信任部署者邀请的账号，不额外做 SSRF 白名单
 - **换 Base URL 必须重填 API Key**：否则账号 token 泄露后，攻击者可把地址改成自己的服务器、Key 留空，让后端把旧 Key 发过来
-- embedding 不走 BYOK：画像匹配的 embedding 由部署者在 `embedding.*` 配一份服务，属于部署者级配置（2026-12-01）
+- embedding 也走 BYOK：用户自己在设置页填 embedding 的 Base URL / Key / 模型，与 LLM 配置同表不同列（2026-12-01 改）
 
 ---
 

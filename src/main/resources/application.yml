@@ -48,19 +48,6 @@ llm:
   connect-timeout: 10s
   read-timeout: 90s
 
-# 画像 embedding 匹配（可选）。DeepSeek 没有 embedding 接口，需要另配 OpenAI 兼容服务；
-# 不填或 enabled=false 时自动退回 trait + bigram，归档照常工作。
-embedding:
-  enabled: ${EMBEDDING_ENABLED:false}
-  base-url: ${EMBEDDING_BASE_URL:}
-  api-key: ${EMBEDDING_API_KEY:}
-  model: ${EMBEDDING_MODEL:}
-  # 期望向量维度，0 表示不校验
-  dimension: ${EMBEDDING_DIMENSION:0}
-  batch-size: 32
-  connect-timeout: 5s
-  read-timeout: 30s
-
 # AI 助手上下文：每次聊天携带的画像条数
 assistant:
   impression:
@@ -76,6 +63,11 @@ assistant:
     bigram-threshold: 0.6
     # 参与匹配的候选+正式画像最多取最近多少条
     match-candidates: 200
+  memory:
+    # 记忆向量检索的最低余弦相似度，低于它不注入上下文
+    min-score: 0.35
+    # 一次最多扫描多少条记忆做向量比较
+    scan-limit: 500
   archive:
     watchdog:
       # 归档批次停在处理中超过这么多分钟，视为任务丢失并标记失败
