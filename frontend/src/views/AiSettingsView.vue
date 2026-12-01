@@ -168,6 +168,7 @@ onMounted(load)
 
 <template>
   <div>
+    <RouterLink class="back mobile-only" to="/profile">← 我的</RouterLink>
     <PageHeader title="AI 设置" subtitle="API 配置、人格和画像都在这里；每个账号用自己的模型额度" />
 
     <section class="card settings-card">

@@ -37,6 +37,7 @@ onMounted(load)
 
 <template>
   <div>
+    <RouterLink class="back mobile-only" to="/profile">← 我的</RouterLink>
     <PageHeader title="我的作答" subtitle="按提交时间倒序，点进去看评估结果" />
 
     <StateBlock

@@ -23,6 +23,7 @@ const loading = ref(false)
 const streaming = ref(false)
 const streamText = ref('')
 const scrollEl = ref(null)
+const drawerOpen = ref(false)
 
 const deleteId = ref(null)
 const deleting = ref(false)
@@ -57,13 +58,15 @@ async function selectConversation(id) {
   streamText.value = ''
 
   activeId.value = id
+  drawerOpen.value = false
   loading.value = true
   try {
     messages.value = await listAssistantMessages(id)
-    await scrollToBottom()
   } finally {
     loading.value = false
   }
+  // 必须等「加载中」被消息列表替换后再滚：否则滚的是空容器，打开会话停在第一条
+  await scrollToBottom()
 }
 
 async function newConversation() {
@@ -76,6 +79,7 @@ async function newConversation() {
   conversations.value.unshift(conv)
   await selectConversation(conv.id)
   input.value = ''
+  drawerOpen.value = false
 }
 
 async function refreshConversations() {
@@ -225,14 +229,18 @@ onBeforeUnmount(() => stopStream?.())
 
 <template>
   <div>
-    <PageHeader title="AI 助手" subtitle="共享你的全部作答记忆，只影响表达，不影响评分">
-      <button class="btn primary" @click="newConversation">新对话</button>
-    </PageHeader>
+    <div class="desktop-only">
+      <PageHeader title="AI 助手" subtitle="共享你的全部作答记忆，只影响表达，不影响评分">
+        <button class="btn primary" @click="newConversation">新对话</button>
+      </PageHeader>
+    </div>
 
     <div class="assistant-layout">
-      <aside class="card conv-panel">
+      <div v-if="drawerOpen" class="drawer-mask" @click="drawerOpen = false"></div>
+      <aside class="card conv-panel" :class="{ open: drawerOpen }">
         <div class="conv-head">
           <h3>会话</h3>
+          <button class="btn primary mobile-only conv-new" @click="newConversation">新对话</button>
           <span class="muted small">{{ conversations.length }}</span>
         </div>
         <div class="conv-list">
@@ -262,6 +270,7 @@ onBeforeUnmount(() => stopStream?.())
 
       <section class="card chat-panel">
         <header class="chat-head">
+          <button class="btn conv-toggle mobile-only" @click="drawerOpen = true">会话</button>
           <div class="chat-title">
             <b>{{ activeConversation?.title || '新对话' }}</b>
             <p class="muted small">记忆按用户共享，不按会话隔离</p>

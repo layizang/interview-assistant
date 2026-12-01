@@ -11,6 +11,7 @@ const routes = [
   { path: '/answers', name: 'answers', component: () => import('@/views/MyAnswersView.vue') },
   { path: '/answers/:id', name: 'answer', component: () => import('@/views/AnswerDetailView.vue') },
   { path: '/stats', name: 'stats', component: () => import('@/views/StatsView.vue') },
+  { path: '/profile', name: 'profile', component: () => import('@/views/ProfileView.vue') },
   { path: '/:pathMatch(.*)*', redirect: '/questions' }
 ]
 

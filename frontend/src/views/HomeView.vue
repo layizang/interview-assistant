@@ -53,10 +53,11 @@ onMounted(async () => {
           {{ todayCount > 0 ? `今天已经答了 ${todayCount} 题，保持住。` : '今天还没有作答，从一道题开始。' }}
         </p>
       </div>
-      <div class="hero-actions">
+      <div class="hero-actions desktop-only">
         <RouterLink class="btn primary" to="/questions">去题库</RouterLink>
         <RouterLink class="btn" to="/stats">看统计</RouterLink>
       </div>
+      <RouterLink class="btn primary mobile-only hero-cta" to="/questions">继续作答</RouterLink>
     </div>
 
     <div v-if="loading" class="state-block">加载中…</div>

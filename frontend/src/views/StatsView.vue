@@ -31,6 +31,7 @@ onMounted(async () => {
 
 <template>
   <div>
+    <RouterLink class="back mobile-only" to="/profile">← 我的</RouterLink>
     <PageHeader title="统计" subtitle="最近 30 天的作答情况与四维均分" />
 
     <StateBlock :loading="loading" :error="error" :empty="!stats" empty-text="还没有统计数据">
