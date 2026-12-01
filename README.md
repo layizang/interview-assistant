@@ -33,6 +33,7 @@ LLM and embedding API; all data stays on your server.
 ![首页](docs/images/home.jpg)
 ![作答评估](docs/images/answer.jpg)
 ![AI 助手](docs/images/assistant.jpg)
+![人格设置](docs/images/persona.jpg)
 
 手机端：
 
