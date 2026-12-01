@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.interview.auth.UserContext;
 import com.interview.common.BizException;
 import com.interview.common.ErrorCode;
+import com.interview.config.AssistantProperties;
 import com.interview.entity.*;
 import com.interview.llm.*;
 import com.interview.mapper.*;
@@ -46,6 +47,8 @@ public class ArchiveServiceImpl extends ServiceImpl<ConversationArchiveMapper, C
     private final UserLlmConfigService userLlmConfigService;
     private final LlmClient llmClient;
     private final ArchivePersister archivePersister;
+    private final ImpressionMatcher impressionMatcher;
+    private final AssistantProperties assistantProperties;
 
     @Override
     public ArchiveResultVo archive(Long id) {
@@ -138,16 +141,14 @@ public class ArchiveServiceImpl extends ServiceImpl<ConversationArchiveMapper, C
             callLog.setModel(llmConfig.model());
             llmCallLogMapper.insert(callLog);
 
-            List<String> existingImpressions = userImpressionMapper.selectList(
-                            new LambdaQueryWrapper<UserImpression>()
-                                    .select(UserImpression::getContent)
-                                    .eq(UserImpression::getUserId, userId)
-                                    .orderByDesc(UserImpression::getId)
-                                    .last("LIMIT " + EXISTING_IMPRESSION_LIMIT))
-                    .stream()
-                    .map(UserImpression::getContent)
-                    .toList();
-            String userMessage = ArchivePrompts.buildUserPrompt(messages, existingImpressions);
+            List<UserImpression> existingImpressions = userImpressionMapper.selectList(
+                    new LambdaQueryWrapper<UserImpression>()
+                            .eq(UserImpression::getUserId, userId)
+                            .orderByDesc(UserImpression::getLastSeenTime)
+                            .orderByDesc(UserImpression::getId)
+                            .last("LIMIT " + EXISTING_IMPRESSION_LIMIT));
+            int confirmCount = Math.max(1, assistantProperties.getImpression().getConfirmCount());
+            String userMessage = ArchivePrompts.buildUserPrompt(messages, existingImpressions, confirmCount);
             UserAiProfile userAiProfile = userAiProfileMapper.selectOne(new LambdaQueryWrapper<UserAiProfile>()
                     .eq(UserAiProfile::getUserId, userId));
             String person = userAiProfile == null || userAiProfile.getPersonaExtra() == null
@@ -164,8 +165,11 @@ public class ArchiveServiceImpl extends ServiceImpl<ConversationArchiveMapper, C
             if (messages.size() < MIN_MESSAGES_FOR_IMPRESSION) {
                 parse.setImpressions(List.of());
             }
+            // 匹配要调 embedding，放在落库事务之外；落库只做短事务的累加/晋升/插入
+            List<ImpressionMatcher.Decision> impressions =
+                    impressionMatcher.match(userId, parse.getImpressions());
             archivePersister.saveSuccess(archiveId, userId, conversationId,
-                    expectedWatermark, toMessageId, callLog.getId(), parse);
+                    expectedWatermark, toMessageId, callLog.getId(), parse, impressions);
 
             // 批次和记忆已经提交，这一步失败不改变归档结果，只影响调用记录
             try {

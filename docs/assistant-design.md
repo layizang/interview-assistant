@@ -88,8 +88,9 @@
    - 每条 ≤50 字
    - 标注「这是你的主观印象，可能不准，不要当事实强加」
 ④ 检索记忆（只查 user_memory，不查 user_knowledge）
-   - category 标签 + content
+   - 每条写成 [记忆·记录日期·category] content，明确是「记得的过去信息，不是现在发生的事」
    - STUDY 3 / PERSONAL 1 / CHAT 1，近况词时 CHAT 提到 2（见 5.3）
+   - 不注入当前时间；记忆只作为回忆，不据此推断用户此刻的状态
    - user_knowledge 不进聊天，只用于出题（见第 9 节）
 ⑤ 最近对话
    - 最近 10 轮（20 条消息），从旧到新
@@ -197,15 +198,17 @@
     { "category": "PERSONAL", "content": "目标岗位是 Java 后端，想在秋招进大厂。", "keywords": ["求职", "Java"] },
     { "category": "CHAT", "content": "最近生病，学习效率低。", "keywords": ["生病"] }
   ],
-  "impressions": ["他遇到卡住的问题会先自己查，实在不行才开口问。"]
+  "impressions": [
+    { "trait": "先查再问", "content": "他遇到卡住的问题会先自己查，实在不行才开口问。" }
+  ]
 }
 ```
 
 - 不定义 `save_memory` 工具：真实 tools 的并行调用支持不确定，且有漏调/重调风险；JSON 数组整体可校验、可重试
-- `items` 落 `user_memory`；`impressions` 逐条插入 `user_impression`，冲突忽略
-- `impressions` 默认是空数组，最多 2 条：同一特征需在本批对话多轮重复出现，才允许写成判断；写具体行为，不贴人格标签
+- `items` 落 `user_memory`；`impressions` 经 v3 匹配后累加/新建到 `user_impression`（见第 8 节）
+- `impressions` 默认是空数组，最多 2 条：同一特征需在本批对话多轮重复出现，才允许写成判断；写具体行为，不贴人格标签；同一特征要求复用同一个 `trait`
 - **少于 6 条消息（3 轮）的批次强制清空 `impressions`**，由代码兜底，不依赖模型是否听话
-- 已有判断（最近 20 条）带进 prompt，要求不要重复或换种说法重复
+- 已有判断（最近 20 条，含候选状态）带进 prompt，要求复用 trait、不要重复或换种说法重复
 - `llm_call_log.biz_type=ARCHIVE_CONVERSATION`，`biz_id=archive.id`
 
 ### 6.4 删除会话
@@ -230,19 +233,27 @@
 ## 8. 用户画像
 
 - 来源：AI 从对话中推断，不是用户自述
-- 形态：多条短判断，每条 ≤50 字；示例「他回答问题时习惯先给结论再补原因。」
-- 更新：只在归档时，随 `items` 同一次调用输出；**只新增，不改旧条目**
-- **克制原则**：默认不产生新判断；同一特征必须在多轮对话里重复出现才写，最多 2 条/次；少于 3 轮对话强制不写；已有判断不重复、不换说法重复
-- 存储：`user_impression`，`uk(user_id, content)` 防重复；物理删除
-- **收藏**（2026-11-29 新增）：
+- 形态：多条短判断，每条 ≤50 字，带一个 ≤20 字的 `trait`；示例 trait「先结论后原因」+ content「他回答问题时习惯先给结论再补原因。」
+- **v3 多次印证才生效**（2026-12-01）：
+  - 归档时模型输出 `impressions:[{trait,content}]`，默认空数组，最多 2 条，少于 3 轮强制清空
+  - **匹配**：① `trait` 归一化（去空白/标点、转小写）精确相等；② embedding 余弦相似度，比对 `trait：content`，该用户全部候选+正式画像按 `last_seen_time` 倒序最多 200 条，最高分 ≥ `embedding-threshold`（默认 0.85）算同一条；③ embedding 未配置/失败时退回字符 bigram Jaccard ≥ `bigram-threshold`（默认 0.6）
+  - 命中 → `hit_count + 1`、刷新 `last_seen_time`；达到 `confirm-count`（默认 3）→ `confirmed=1`，内容冻结
+  - 未命中 → 新建一条 `hit_count=1`、`confirmed=0` 的**候选**
+  - 一批内同一 trait 只计一次；计数单位是归档批次
+  - 网络调用（embedding）必须在落库事务外完成，`ArchivePersister` 只做短事务内的累加/晋升/插入
+- **候选的可见性**：`confirmed=0` 完全隐藏——不进 7.11 列表、不进聊天上下文、不可收藏；清空画像时连候选一起删
+- 存储：`user_impression`，列 `trait / content / hit_count / confirmed / last_seen_time / embedding(JSON) / embedding_model / embedding_dim`；`uk(user_id, trait)` 防重复；物理删除
+- 旧画像迁移（`db/migrate-2026-12-01-impression-v3.sql`）：`trait=legacy-<id>`、`hit_count=3`、`confirmed=1`，向量留空，下次归档惰性补算
+- **收藏**（2026-11-29 新增，仅限已印证）：
   - 用户可收藏/取消收藏任意一条，幂等；列 `favorite`（0/1）+ `favorite_time`，取消收藏时 `favorite_time` 置 NULL
   - 已收藏时重复收藏不刷新 `favorite_time`，避免把旧收藏顶到最近
   - 收藏数量本身不设上限；只限制**每次携带**的收藏条目数
-- 读取：常驻 prompt（人格之后、检索之前）
+- 读取：常驻 prompt（人格之后、检索之前），只查 `confirmed=1`
   - 收藏的：按 `favorite_time` 倒序取最多 `favorite-max` 条（默认 20），**每次必带**
   - 未收藏的：`ORDER BY RAND()` 取 `random-count` 条（默认 5），**每次请求重新随机**
   - 两者合计最多约 25 条、1250 字；超 token 预算时先减随机条目
-- 配置：`application.yml` 的 `assistant.impression.favorite-max` / `assistant.impression.random-count`，部署者调整，不加前端设置页
+- 配置：`assistant.impression.confirm-count / embedding-threshold / bigram-threshold / match-candidates / favorite-max / random-count`，部署者调整，不加前端设置页
+- embedding（部署者级，不做 BYOK）：`embedding.enabled/base-url/api-key/model/dimension`，OpenAI 兼容 `/embeddings`，批量 32 条；DeepSeek 无 embedding 接口，需要另配服务（通义/OpenAI/SiliconFlow/本地 Ollama）；关闭时自动退回 bigram
 - 管理：可见、可收藏/取消收藏、可单条删除、可清空全部，**不可编辑**
 - 删除（含清空）对收藏条目同样生效；删除后 AI 下次归档可能重新写回同一条，这是已知行为
 - prompt 约束：主观印象可能有误，不当事实强加；只写可观察的沟通风格/学习习惯/情绪倾向，不写贬低性评价
@@ -287,13 +298,13 @@
 - 每次调用把 `LlmConfig(baseUrl, apiKey, model)` 传给无状态的 `LlmClient`，不缓存、不跨用户复用
 - Base URL 由用户填写，后端会向该地址发请求；自部署场景默认信任部署者邀请的账号，不额外做 SSRF 白名单
 - **换 Base URL 必须重填 API Key**：否则账号 token 泄露后，攻击者可把地址改成自己的服务器、Key 留空，让后端把旧 Key 发过来
-- v3 的 embedding 配置按同一模式加，不塞进这张表之前先确认字段
+- embedding 不走 BYOK：画像匹配的 embedding 由部署者在 `embedding.*` 配一份服务，属于部署者级配置（2026-12-01）
 
 ---
 
 ## 12. 待定 / v2
 
-- embedding + 向量检索
+- 用户记忆（`user_memory`）的 embedding 向量检索（画像匹配已在 v3 用上 embedding）
 - 长会话滚动摘要（超过 20 轮后压缩旧消息）
 - 聊天 token 用量提示
 - 生成中的消息超时兜底

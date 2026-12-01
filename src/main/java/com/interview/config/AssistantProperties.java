@@ -23,5 +23,17 @@ public class AssistantProperties {
 
         /** 未收藏画像每次请求随机携带条数 */
         private int randomCount = 5;
+
+        /** 画像被归档批次印证多少次才生效，默认 3 */
+        private int confirmCount = 3;
+
+        /** embedding 余弦相似度达到该值视为同一条画像，默认 0.85 */
+        private double embeddingThreshold = 0.85;
+
+        /** 无 embedding 时退回字符 bigram Jaccard，达到该值视为同一条，默认 0.6 */
+        private double bigramThreshold = 0.6;
+
+        /** 参与匹配的候选+正式画像最多取最近多少条 */
+        private int matchCandidates = 200;
     }
 }

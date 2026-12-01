@@ -962,7 +962,10 @@ data: {"message":"AI 服务超时"}
 - 同一会话已有 `PROCESSING` 批次：409
 - 失败整体回滚（不写记忆、不写画像、不推水位），批次 `status=FAILED`；前端从 7.1 的 `archiveStatus` 感知，按钮标红，可重新归档
 - 停在 `PROCESSING` 超过 `assistant.archive.watchdog.stale-minutes`（默认 10 分钟）的批次由看门狗标记失败，并释放会话归档锁
-- `user_impression` 默认不新增，最多 2 条/次；少于 3 轮（6 条消息）的对话不产画像；已有判断不重复
+- 画像输出 `{trait, content}`：先按 `trait` 归一化精确匹配，再按 embedding 余弦相似度（`assistant.impression.embedding-threshold`，默认 0.85）；embedding 未配置或调用失败时退回字符 bigram（`assistant.impression.bigram-threshold`，默认 0.6）
+- 命中就 `hit_count + 1`，达到 `assistant.impression.confirm-count`（默认 3）才 `confirmed=1` 生效；未达门槛是候选，对用户完全隐藏，不进列表、不进聊天上下文、不可收藏
+- 一次最多 2 条；少于 3 轮（6 条消息）的批次不产画像；一批内同一 trait 只计一次
+- embedding 是可选项（`embedding.*`，OpenAI 兼容 `/embeddings`），不配置不影响归档
 - 归档不计入每日评估限流
 - 错误：400、401、403、404、409
 
@@ -987,6 +990,7 @@ data: {"message":"AI 服务超时"}
 }
 ```
 
+- 只返回已印证（`confirmed=1`）的画像；未达印证次数的是隐藏候选，不在此接口出现
 - 按 id 倒序；未生成过返回空数组
 - `favorited`：用户是否收藏。**收藏的画像每次聊天必带**，最多 `assistant.impression.favorite-max` 条（默认 20，按收藏时间倒序）；未收藏的每次随机带 `assistant.impression.random-count` 条（默认 5）
 - 条目只读，用户不能编辑；可收藏/取消收藏、单条删除或清空全部
@@ -996,6 +1000,7 @@ data: {"message":"AI 服务超时"}
 `DELETE /assistant/impressions/{id}`
 
 - 成功 `data` 为 `null`；物理删除
+- 隐藏候选按不存在处理，返回 404
 - 删除后 AI 下次归档可能重新写回同一条（已知行为）
 - 错误：401、403、404
 
@@ -1007,7 +1012,7 @@ data: {"message":"AI 服务超时"}
 { "code": 200, "message": "ok", "data": { "deleted": 5 } }
 ```
 
-- 物理删除当前用户全部画像条目（含收藏）；`deleted` 为删除条数（int）
+- 物理删除当前用户全部画像条目（含收藏与未生效候选）；`deleted` 为删除条数（int）
 - 错误：401
 
 ### 7.14 收藏画像

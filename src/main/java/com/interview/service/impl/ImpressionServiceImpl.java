@@ -27,12 +27,15 @@ public class ImpressionServiceImpl extends ServiceImpl<UserImpressionMapper, Use
 
     private static final int FAVORITE_YES = 1;
     private static final int FAVORITE_NO = 0;
+    private static final int CONFIRMED_YES = 1;
 
     @Override
     public List<ImpressionVo> listAll() {
         Long userId = UserContext.require();
+        // 只返回已印证的；候选对用户完全隐藏
         List<UserImpression> rows = baseMapper.selectList(new LambdaQueryWrapper<UserImpression>()
                 .eq(UserImpression::getUserId, userId)
+                .eq(UserImpression::getConfirmed, CONFIRMED_YES)
                 .orderByDesc(UserImpression::getId));
         return rows.stream().map(this::toVo).toList();
     }
@@ -80,10 +83,10 @@ public class ImpressionServiceImpl extends ServiceImpl<UserImpressionMapper, Use
         return false;
     }
 
-    /** 存在性和归属校验：null → 404，userId 不匹配 → 403 */
+    /** 存在性和归属校验：null 或候选 → 404，userId 不匹配 → 403 */
     private UserImpression requireOwned(Long id) {
         UserImpression row = baseMapper.selectById(id);
-        if (row == null) {
+        if (row == null || row.getConfirmed() == null || row.getConfirmed() != CONFIRMED_YES) {
             throw new BizException(ErrorCode.NOT_FOUND, "画像不存在");
         }
         if (!row.getUserId().equals(UserContext.require())) {

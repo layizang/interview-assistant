@@ -294,18 +294,27 @@ CREATE TABLE `user_memory` (
 -- ------------------------------------------------------------
 -- 15. AI 对用户的画像判断（多行、每条一句，可删不可改）
 --     与 user_ai_profile（用户自述）分开；冲突时人格优先
+--     v3：多次印证才生效。confirmed=0 是隐藏候选，必须达 confirm-count 才可见
 -- ------------------------------------------------------------
 DROP TABLE IF EXISTS `user_impression`;
 CREATE TABLE `user_impression` (
-    id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    user_id       BIGINT UNSIGNED NOT NULL,
-    content       VARCHAR(50)     NOT NULL             COMMENT '一句对用户的判断，AI 推断',
-    favorite      TINYINT         NOT NULL DEFAULT 0   COMMENT '用户收藏：0 否 / 1 是',
-    favorite_time DATETIME(3)     NULL                 COMMENT '收藏时间，取消收藏时置 NULL',
-    create_time   DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id         BIGINT UNSIGNED NOT NULL,
+    trait           VARCHAR(32)     NOT NULL             COMMENT '特征标签，跨批次匹配用',
+    content         VARCHAR(50)     NOT NULL             COMMENT '一句对用户的判断，AI 推断',
+    hit_count       INT             NOT NULL DEFAULT 1   COMMENT '被归档批次印证次数',
+    confirmed       TINYINT         NOT NULL DEFAULT 0   COMMENT '0 候选（隐藏）/ 1 已印证（可见）',
+    last_seen_time  DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '最近一次被印证时间',
+    embedding       JSON            NULL                 COMMENT '特征向量，未配置 embedding 时为空',
+    embedding_model VARCHAR(64)     NULL                 COMMENT '生成向量的模型',
+    embedding_dim   SMALLINT        NULL                 COMMENT '向量维度',
+    favorite        TINYINT         NOT NULL DEFAULT 0   COMMENT '用户收藏：0 否 / 1 是',
+    favorite_time   DATETIME(3)     NULL                 COMMENT '收藏时间，取消收藏时置 NULL',
+    create_time     DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
-    UNIQUE KEY uk_user_content (user_id, content),
+    UNIQUE KEY uk_user_trait (user_id, trait),
     KEY idx_user (user_id, id),
+    KEY idx_user_confirmed (user_id, confirmed),
     KEY idx_user_fav (user_id, favorite, favorite_time)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='AI 对用户的画像判断';
 

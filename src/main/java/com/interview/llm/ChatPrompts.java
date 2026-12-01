@@ -18,7 +18,7 @@ import java.util.Map;
  */
 public final class ChatPrompts {
 
-    public static final String PROMPT_VERSION = "chat-v2";
+    public static final String PROMPT_VERSION = "chat-v3";
 
     /** 单条历史消息的截断长度：不减轮数，只截长度（design 第 4 节） */
     private static final int MAX_HISTORY_CONTENT = 1000;
@@ -102,7 +102,7 @@ public final class ChatPrompts {
         if (impressions == null || impressions.isEmpty()) {
             return;
         }
-        sb.append("\n【AI 对你的观察（主观印象，可能不准，只作参考，不要当事实强加）】\n");
+        sb.append("\n【AI 对你的长期观察（主观印象，可能不准，只作参考，不要当事实强加）】\n");
         for (UserImpression impression : impressions) {
             if (impression.getContent() == null || impression.getContent().isBlank()) {
                 continue;
@@ -112,17 +112,25 @@ public final class ChatPrompts {
         }
     }
 
+    /**
+     * 记忆段。每条带记录日期并明确标成「记得的事」，
+     * 让模型把它当回忆而不是此刻正在发生的事；不额外加行为规则。
+     */
     private static void appendMemories(StringBuilder sb, List<UserMemory> memories) {
         if (memories == null || memories.isEmpty()) {
             return;
         }
-        sb.append("\n【相关长期记忆（按相关度选取；CHAT 只作背景，不当学习结论）】\n");
+        sb.append("\n【你记得的过去信息（不是现在发生的事；CHAT 只作背景，不当学习结论）】\n");
         for (UserMemory memory : memories) {
             if (memory.getContent() == null || memory.getContent().isBlank()) {
                 continue;
             }
             String category = memory.getCategory() == null ? "CHAT" : memory.getCategory();
-            sb.append("- [").append(category).append("] ")
+            sb.append("- [记忆");
+            if (memory.getCreateTime() != null) {
+                sb.append("·").append(memory.getCreateTime().toLocalDate());
+            }
+            sb.append("·").append(category).append("] ")
                     .append(truncate(memory.getContent().strip(), MAX_MEMORY_CONTENT))
                     .append("\n");
         }

@@ -279,7 +279,8 @@ onMounted(load)
         </button>
       </div>
       <p class="muted small">
-        AI 从对话归档里推断的印象，可能有误；只能删除，不能编辑。收藏的条目每次聊天都会带上（最多 20 条），
+        AI 从对话归档里推断的印象，可能有误；只能删除，不能编辑。同一特征要在多次归档里反复出现
+        （默认 3 次）才会显示在这里，未达门槛的候选完全隐藏。收藏的条目每次聊天都会带上（最多 20 条），
         未收藏的每次随机带上几条。删除后下次归档可能重新写回。
       </p>
 
@@ -293,7 +294,7 @@ onMounted(load)
           <button class="btn-mini" :disabled="impressionBusy" @click="removeImpression(i.id)">删除</button>
         </li>
       </ul>
-      <p v-else class="muted small">还没有画像，完成一次对话归档后生成。</p>
+      <p v-else class="muted small">还没有已生效的画像：同一特征被多次归档印证后才会出现在这里。</p>
     </section>
 
     <ConfirmDialog

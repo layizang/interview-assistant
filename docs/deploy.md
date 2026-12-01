@@ -157,6 +157,15 @@ sudo systemctl reload nginx
 
 数据库升级只跑 `db/migrate-*.sql`，不要重跑 `schema.sql`。
 
+v3 画像（2026-12-01）需要先执行迁移再启动新版本，否则画像查询会缺列：
+
+```bash
+mysql -uroot -p --default-character-set=utf8mb4 < db/migrate-2026-12-01-impression-v3.sql
+```
+
+embedding 是可选的。不配置时画像按 trait + 字符 bigram 匹配，归档照常工作；
+要开启，在 `/etc/interview-assistant.env` 里填 `EMBEDDING_ENABLED=true` 及 base-url / api-key / model。
+
 ## 11. 备份
 
 ```bash
