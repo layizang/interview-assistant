@@ -26,6 +26,20 @@ LLM and embedding API; all data stays on your server.
 - **多账号隔离**：每个账号独立的题库、作答、会话、记忆、画像和 API 配置
 - **手机端**：底部 Tab、会话抽屉、全屏聊天
 
+## 界面
+
+桌面端：
+
+![首页](docs/images/home.jpg)
+![作答评估](docs/images/answer.jpg)
+![AI 助手](docs/images/assistant.jpg)
+
+手机端：
+
+| 首页 | AI 助手 |
+|---|---|
+| ![手机首页](docs/images/mobile-home.jpg) | ![手机助手](docs/images/mobile-assistant.jpg) |
+
 ## 快速开始（Docker）
 
 需要 Docker 与 Docker Compose。
